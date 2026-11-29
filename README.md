@@ -99,7 +99,7 @@ Tools: `explore_data_catalogue` (transcripts, fundamentals, estimates), `trace_d
 
 ## Tools
 
-73 tools, grouped by the module that registers them. Clients see them in `tools/__init__.py` import order (situate first).
+78 tools, grouped by the module that registers them. Clients see them in `tools/__init__.py` import order (situate first).
 
 ### Situate & real-time events (`tools/realtime_events.py`)
 
@@ -141,6 +141,8 @@ Default delivery for a live-streaming ask is a dashboard (in Claude, an Artifact
 | Tool | Backend endpoint | What it does |
 |---|---|---|
 | `company_financials(symbol, financial_type, limit, line_items)` | `POST /company-financials` | **One company's EDGAR statements, read directly** — standardized quarterly/annual (`edgar_quarterly_financials` default), as filed (`edgar_10q_financials` / `edgar_10k_financials`, XBRL concepts with accession + filing_url), 8-K tables (`edgar_eight_k`) or YoY change (`edgar_financials_yoy_change_m`, stale until the post-transcript / 19:00 ET refresh). `limit` 1-12, default 5 (includes the year-ago quarter); always pass `line_items` — unfiltered as-filed pulls cost 28K-108K tokens and provenance comes from `trace_data_sources(relation=<financial_type>, keys=[{symbol, date, statement, line_item}])`. `situate`'s table cards name it in `read_by`. Synchronous, auth |
+| `company_s1(symbol, table_names, limit, sections)` | `POST /company-s1` | **One company's S-1 / S-1/A, read directly** — `s1_significant_passages` (default: one row per key passage with `passage_id`, `section`, `anchor`, `page_number`, `type`, verbatim `passage`, `why_significant`) and/or `s1_raw_tables` (`page_number`, `table_number`, `table_context`, `table_text`); every row carries `accession_no`, `form`, `filing_date`, `source_url`. `limit` 1-5 filings, default 1. An unfiltered passages read is ~390 KB, so call `list_s1_sections` first and pass `sections` (case-insensitive; filters passages only). S-1 web nodes in `situate` carry fetch hints with `{symbol, table_names, limit}`. 404 = no S-1 stored. Synchronous, auth |
+| `list_s1_sections(symbol)` | `GET /list-s1-sections` | The latest S-1's sections that hold key passages, in document order: `section`, `start_page`, `end_page`, `passages` (count), with `accession_no`, `form`, `filing_date`. Returns `{symbol, count, sections, note}`; the names are `company_s1`'s `sections` values. Public |
 | `explore_data_catalogue(query)` | `POST /data-catalogue-exploration` | **Default route** — fast, interactive EDA against the data platform → result sets to render as charts/tables (dashboard only, 20/hour) → `{task_id, status}` |
 | `explore_data_coverage(query)` | `POST /data-coverage-exploration` | **Coverage counts and breakdowns** — how many symbols carry a dataset (IR decks, transcripts, 13F, insider, estimates…), by sector / industry / country / market cap / year, and how far history goes. Public: no account needed, so prospects can ask what the platform covers |
 | `get_signed_sql_drilldown(encrypted_query_token, prompt, values, max_rows)` | `GET /query-data` | Follow a `situate` web node's `signed_query_url` (or its bare `t` token) to the rows behind it — new record flagged `is_new_record: true`, plus context rows; tokens are server-minted only, never constructed. Optional `values` (typed slot fill, no LLM) and `prompt` (natural language, fills what `values` left out) re-aim a token that is a placeholder twin at other entities; `max_rows` caps the payload, and a sliced reply carries `row_count` + `truncated: true` (authed) |
@@ -181,8 +183,9 @@ All three are synchronous and need auth (100/min, counts toward plan quota). The
 | `list_ir_documents(symbol, limit)` | `POST /ir-document` | A company's **IR documents** (decks, presentations), newest first. `limit` 1-100, default 10. A row is `{document_url, symbol, title, doc_type, fiscal_year, fiscal_period, published_date, page_count, content_type, source_url, last_updated}`. `document_url` is the stored copy that `get_ir_document_content` takes; `source_url` is the company's IR-site link. Returns `{symbol, count, rows, note}` |
 | `get_ir_document_analysis(symbol, limit)` | `POST /ir-document-analysis` | The **analyst's read** of the most recent decks, with the latest analysis for each deck. `limit` 1-50, default 5. A row is `{symbol, document_url, source_url, title, doc_type, document_date, summary, key_takeaways, reported_metrics, guidance_commentary, flags, cited_pages, page_number_url, last_updated}`. `page_number_url` holds `document_url#page=N` links in cited order (empty when nothing was cited). Those links are the analysis's provenance, and the agent cites them whenever it repeats a figure. Returns `{symbol, count, rows, note}` |
 | `get_ir_document_content(url)` | `POST /ir-content` | A deck's **extracted text, page by page**: `{page_number, page_number_url, char_count, content}`. `url` must be a `document_url` (http(s), no whitespace, max 2048 characters). A trailing `#page=N` from a `page_number_url` is removed before the call. Returns `{url, count, pages, note}` |
+| `get_ir_financial_tables(symbol, limit, fiscal_year)` | `POST /ir-financial-tables` | The **financial tables extracted from the most recent decks**: management's own slide figures (non-GAAP metrics, segment results, KPIs, guidance ranges), which are adjusted and unaudited; GAAP line items come from `company_financials`. `limit` 1-50, default 5; `fiscal_year` is an optional list of integers (e.g. `[2026]`) and is left out of the request body when not given. Returns the backend response as is (compact JSON, no structured output): `{SYMBOL: {documents: [{document_url, fiscal_year, fiscal_period, fiscal_reporting_period, pages: {page_number: [cell, ...]}}]}}`. Values are strings. A cell's period is its `column_label`, not the document's `fiscal_year` / `fiscal_period`. Each cell carries a `page_url`, and the agent cites it |
 
-Typical chain: `list_ir_documents` → `get_ir_document_analysis` → `get_ir_document_content` for the cited pages. All three are synchronous and need auth (100/min per user, counts toward plan quota). The tools surface a 401 (sign-in expired) and a 429 (rate limit or plan quota hit) as tool errors.
+Typical chain: `list_ir_documents` → `get_ir_document_analysis` → `get_ir_document_content` for the cited pages, with `get_ir_financial_tables` for the deck figures. All four are synchronous and need auth (100/min per user, counts toward plan quota). The tools surface a 401 (sign-in expired) and a 429 (rate limit or plan quota hit) as tool errors.
 
 ### Earnings season (`tools/earnings_season.py`)
 
@@ -192,6 +195,15 @@ Typical chain: `list_ir_documents` → `get_ir_document_analysis` → `get_ir_do
 | `list_ir_documents_season(symbol, sector, sp_index, country, marketcap_type, limit)` | `POST /ir-documents-season` | **IR decks and press releases published or ingested this season**, across companies, newest first. `limit` 1-500, default 50. A row is `{document_url, symbol, company_name, sector, industry, country, sp_index, marketcap_type, in_coverage_universe, document_date, published_date, ingested_at, doc_type, title, source_url, fiscal_year, fiscal_period, page_count, pages_extracted, has_extracted_text}`. Symbols are **not** limited to the coverage universe (`in_coverage_universe = false` marks the rest); rank recency on `document_date` (`published_date` is mostly null); `document_url` feeds `get_ir_document_content`. Returns `{filters, count, rows, note}` |
 
 Every filter is optional and filters are ANDed; unset filters are left out of the request body. `symbol` is a ticker (1-12 characters, A-Z 0-9 `.` `-`), `sector` one of the 11 sectors (Basic Materials … Utilities), `marketcap_type` one of Micro-cap / Small-cap / Medium-cap / Large-cap / Mega-cap, `country` a 2-letter ISO code, `sp_index` a boolean. An empty list is a valid answer (`note` explains it), not an error. Typical chain: `get_earnings_season_cohort` (e.g. small-cap healthcare misses) → `list_ir_documents_season` for those names → `get_ir_document_analysis` / `get_ir_document_content` on the decks. Both are synchronous and need auth (100/min per user, counts toward plan quota); 401, 422 and 429 come back as tool errors.
+
+### Sector performance (`tools/sector_performance.py`)
+
+| Tool | Backend endpoint | What it does |
+|---|---|---|
+| `get_sector_price_performance(sectors, sp_index)` | `POST /sector-price-performance` | **Price returns by sector**, one row per sector: `{sector, universe, as_of, n_symbols, median_return_*, mcap_weighted_return_*}` for `1d`, `1w`, `1m`, `3m`, `6m`, `12m`, `ytd`. Returns are in **percent** (1.25 = +1.25%), unlike the fractions in the earnings tools. `sp_index` true = S&P 500 members, false = companies outside the S&P 500, omitted = all. Returns `{filters, count, rows, note}` |
+| `get_sector_volume_performance(sectors, marketcap_types, limit)` | `POST /sector-volume-performance` | **Share volume by sector and market-cap bucket** for US listings, one row per `(date, sector, marketcap_type)`: `one_week`, `one_month`, `three_months`, `six_months`, `one_year`, plus `*_pct`, the **percent** change against the window just before it of the same length. `limit` 1-252, default 1, counts the most recent **dates**, not rows. Returns `{filters, count, rows, note}` |
+
+Every filter is optional. `sectors` is a list of the 11 sector names and `marketcap_types` a list of Micro-cap / Small-cap / Medium-cap / Large-cap / Mega-cap; omitting a filter covers all values, and unset filters are left out of the request body. An empty list is a valid answer (`note` explains it), not an error. Both tools are synchronous and need auth (counts toward plan quota); 401, 422 and 429 come back as tool errors.
 
 ### Earnings, estimates, analyst ratings & insiders (`tools/company_data_updates.py`)
 
@@ -278,10 +290,11 @@ tools/
   realtime_events.py     situate, list_realtime_events, company snapshot, event ontology
   event_subscriptions.py stream_events, register / stream / delete_event_subscription (SSE bounded reads)
   pdf_reports.py         get_latest_report, list_available_reports, generate_*, download_pdf_from_url, PDF templates
-  data_exploration.py    explore_data_*, signed drilldowns, trace_data_sources, document sections, saved queries
+  data_exploration.py    company_financials, company_s1 / list_s1_sections, explore_data_*, signed drilldowns, trace_data_sources, document sections, saved queries
   utility.py             get_task_status, list_options, list_sub_industries, onboard_symbol, billing
   market_data.py         technical indicators, intraday outliers, after-hours bars, earnings calendar + move prediction, market status
   institutional_ownership.py  13F position changes, ownership by manager type, portfolio allocation
+  sector_performance.py       sector price returns (median / market-cap-weighted), sector share volume by market-cap bucket
   company_data_updates.py     earnings history, analyst estimates, rating actions / summary, insider transactions / activity
   data_feeds.py          download_dataset (versioned daily feed files), user datasets (draft / save / list / delete)
   strategies.py          screen_stocks, portfolio optimization, stock picks, strategy track records
