@@ -29,7 +29,7 @@ def _rows(resp: Any, path: str) -> list:
     return rows
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Get 13F Position Changes", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get 13F Position Changes", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_13f_position_changes(
     ctx: Context,
     cik: Annotated[
@@ -76,7 +76,7 @@ async def get_13f_position_changes(
     return PositionChangesResult(cik=cik, position_filter=position_filter, count=len(rows), rows=rows, note=note)
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Get 13F Ownership by Manager Type", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get 13F Ownership by Manager Type", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_13f_ownership_by_manager_type(
     ctx: Context,
     symbol: Annotated[str, Field(description="Covered ticker, e.g. \"AAPL\".")],
@@ -128,7 +128,7 @@ async def get_13f_ownership_by_manager_type(
     return OwnershipByManagerTypeResult(symbol=symbol, count=len(rows), rows=rows, note=note)
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Get 13F Portfolio Allocation", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get 13F Portfolio Allocation", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_13f_cik_allocation(
     ctx: Context,
     cik: Annotated[

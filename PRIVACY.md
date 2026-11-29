@@ -1,10 +1,10 @@
-# FlexReport Finance — Privacy Policy
+# Flexreport Finance — Privacy Policy
 
 **Effective date:** 2026-08-03
 
-This policy describes how FlexReport Finance ("FlexReport", "we") handles your
-information when you use the FlexReport MCP connector
-(`https://mcp.flexreportfinapi.com/mcp`), the FlexReport API, and the FlexReport
+This policy describes how Flexreport Finance ("Flexreport", "we") handles your
+information when you use the Flexreport MCP connector
+(`https://mcp.flexreportfinapi.com/mcp`), the Flexreport API, and the Flexreport
 web application.
 
 ## What we collect
@@ -29,7 +29,7 @@ web application.
 
 The MCP connector is a stateless proxy. It holds no user database, stores no
 credentials or tokens at rest, and forwards your OAuth bearer token to the
-FlexReport backend on each call, where authorization, plan, and quota are
+Flexreport backend on each call, where authorization, plan, and quota are
 enforced.
 
 ## How we use your information
@@ -48,9 +48,9 @@ enforced.
 |---|---|
 | Amazon Web Services | Hosting, storage of generated reports and market data |
 | Stripe | Payment processing and billing portal |
-| OpenAI | Query planning and report generation — converting plain-English research requests into SQL queries against FlexReport's database |
+| OpenAI | Query planning and report generation — converting plain-English research requests into SQL queries against Flexreport's database |
 | Mailgun | Emailed reports and account confirmation |
-| Financial Modeling Prep, FRED, SEC EDGAR, investor-relations filings | Upstream market-data sources. Your data and requests are never shared with these providers — you access data that has been cleaned, transformed, and curated inside FlexReport's database. |
+| Financial Modeling Prep, FRED, SEC EDGAR, investor-relations filings | Upstream market-data sources. Your data and requests are never shared with these providers — you access data that has been cleaned, transformed, and curated inside Flexreport's database. |
 
 Queries sent to OpenAI are processed through its API, which does not use the
 data to train OpenAI's models. We do not sell your personal information.
@@ -65,7 +65,7 @@ data to train OpenAI's models. We do not sell your personal information.
 
 ## Your choices and rights
 
-- FlexReport is free by default — you will never be charged unless you opt
+- Flexreport is free by default — you will never be charged unless you opt
   into a paid plan.
 - You can cancel your subscription at any time via the billing portal.
 - You can request deletion of your account and associated data by contacting
@@ -79,9 +79,9 @@ data to train OpenAI's models. We do not sell your personal information.
 Transport is TLS-encrypted end to end. Authentication uses OAuth 2.0
 (authorization code + PKCE); the MCP connector validates tokens against the
 backend's public keys and never sees your password. By connecting to
-FlexReport, you grant Claude or your own agents access to your FlexReport
+Flexreport, you grant Claude or your own agents access to your Flexreport
 account: they can query data, generate reports, and create or delete your
-scheduled tasks. FlexReport runs entirely on our infrastructure and never
+scheduled tasks. Flexreport runs entirely on our infrastructure and never
 accesses your device, files, or network.
 
 ## Children

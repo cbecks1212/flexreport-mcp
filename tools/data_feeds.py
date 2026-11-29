@@ -51,7 +51,7 @@ def _collapse_documents(pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 @mcp.tool(
-    annotations=ToolAnnotations(title="Download Dataset Feed", readOnlyHint=True),
+    annotations=ToolAnnotations(title="Download Dataset Feed", readOnlyHint=True, destructiveHint=False, openWorldHint=False),
     # structured_output=False: with include_page_text a document feed carries a full page
     # of text per row, and structured output would send it twice (text + structuredContent).
     structured_output=False,
@@ -244,7 +244,7 @@ async def download_dataset(
     )
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Draft Custom Dataset", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Draft Custom Dataset", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def draft_custom_dataset(
     ctx: Context,
     request: Annotated[
@@ -326,7 +326,7 @@ async def draft_custom_dataset(
     return _ok(resp)
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Save User Dataset", readOnlyHint=False, destructiveHint=False, idempotentHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Save User Dataset", readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
 async def save_user_dataset(
     ctx: Context,
     draft_id: Annotated[str, Field(description="draft_id from draft_custom_dataset.")],
@@ -440,7 +440,7 @@ async def save_user_dataset(
     }))
 
 
-@mcp.tool(annotations=ToolAnnotations(title="List User Datasets", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="List User Datasets", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def list_user_datasets(
     ctx: Context,
     dataset_name: Annotated[
@@ -561,7 +561,7 @@ def _parse_dataset_file(fmt: str, body: bytes) -> tuple[list[dict[str, Any]], Op
 
 
 @mcp.tool(
-    annotations=ToolAnnotations(title="Get User Dataset File", readOnlyHint=True),
+    annotations=ToolAnnotations(title="Get User Dataset File", readOnlyHint=True, destructiveHint=False, openWorldHint=False),
     # structured_output=False: a whole file of rows would be sent twice (text + structuredContent).
     structured_output=False,
 )
@@ -644,7 +644,7 @@ async def get_user_dataset_file(
     )
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Delete User Data Feed", readOnlyHint=False, destructiveHint=True, idempotentHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Delete User Data Feed", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
 async def delete_user_data_feed(
     ctx: Context,
     dataset_name: Annotated[str, Field(description="The dataset's `name`, as list_user_datasets shows it.")],

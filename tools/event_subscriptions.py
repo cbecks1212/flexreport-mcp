@@ -171,7 +171,7 @@ async def _read_sse(
     }
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Stream Realtime Events (Ad-Hoc)", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Stream Realtime Events (Ad-Hoc)", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def stream_events(
     ctx: Context,
     topics: _Topics = None,
@@ -240,7 +240,7 @@ async def stream_events(
     ))
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Register Event Subscription", readOnlyHint=False, destructiveHint=False))
+@mcp.tool(annotations=ToolAnnotations(title="Register Event Subscription", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
 async def register_event_subscription(
     ctx: Context,
     topics: _Topics = None,
@@ -279,7 +279,7 @@ async def register_event_subscription(
     return _ok(await _send(ctx, "POST", "/register-subscription", json=body))
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Stream Event Subscription (Resumable)", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Stream Event Subscription (Resumable)", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def stream_event_subscription(
     ctx: Context,
     subscription_id: _SubscriptionId,
@@ -334,7 +334,7 @@ async def stream_event_subscription(
     ))
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Delete Event Subscription", readOnlyHint=False, destructiveHint=True, idempotentHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Delete Event Subscription", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
 async def delete_event_subscription(ctx: Context, subscription_id: _SubscriptionId) -> DeleteSubscriptionResult:
     """Remove a saved event subscription (`DELETE /event-subscription/{subscription_id}`).
 

@@ -12,6 +12,8 @@ Layout:
                      package registers them all)
 """
 
+import os
+
 from starlette.responses import PlainTextResponse
 
 from core import mcp
@@ -26,6 +28,19 @@ async def health(_request) -> PlainTextResponse:
     return 200 to a bare GET, so point the health check here.
     """
     return PlainTextResponse("ok")
+
+
+@mcp.custom_route("/.well-known/openai-apps-challenge", methods=["GET"])
+async def openai_apps_challenge(_request) -> PlainTextResponse:
+    """OpenAI plugin domain verification: serve the portal's challenge token as plain text.
+
+    The token is shown in the OpenAI platform's plugin dashboard (MCPs → domain
+    verification). Set it as OPENAI_APPS_CHALLENGE in the task definition; 404 until set.
+    """
+    token = os.environ.get("OPENAI_APPS_CHALLENGE", "").strip()
+    if not token:
+        return PlainTextResponse("not configured", status_code=404)
+    return PlainTextResponse(token)
 
 
 if __name__ == "__main__":

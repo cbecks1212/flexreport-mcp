@@ -40,7 +40,7 @@ def _empty_note(what: str, body: dict[str, Any]) -> str:
             "if no filters are set, the sector data may not have been built yet.")
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Get Sector Price Performance", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get Sector Price Performance", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_sector_price_performance(
     ctx: Context,
     sectors: SectorsFilter = None,
@@ -85,7 +85,7 @@ async def get_sector_price_performance(
     return SectorPricePerformanceResult(filters=body, count=len(rows), rows=rows, note=note)
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Get Sector Volume Performance", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get Sector Volume Performance", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_sector_volume_performance(
     ctx: Context,
     sectors: SectorsFilter = None,

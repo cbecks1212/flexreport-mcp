@@ -82,7 +82,7 @@ def _empty_note(what: str, body: dict[str, Any]) -> str:
             "earnings season fits. Loosen or drop a filter to widen it.")
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Get Earnings Season Cohort", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get Earnings Season Cohort", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_earnings_season_cohort(
     ctx: Context,
     symbol: SymbolFilter = None,
@@ -124,7 +124,7 @@ async def get_earnings_season_cohort(
     return EarningsSeasonCohortResult(filters=body, count=len(rows), rows=rows, note=note)
 
 
-@mcp.tool(annotations=ToolAnnotations(title="List IR Documents This Season", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="List IR Documents This Season", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def list_ir_documents_season(
     ctx: Context,
     symbol: SymbolFilter = None,

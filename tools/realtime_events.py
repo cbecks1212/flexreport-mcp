@@ -26,7 +26,7 @@ SituateSection = Literal["web", "cards", "relations", "entailed", "informs_relat
 
 
 @mcp.tool(
-    annotations=ToolAnnotations(title="Situate: What Is Going On Right Now", readOnlyHint=True),
+    annotations=ToolAnnotations(title="Situate: What Is Going On Right Now", readOnlyHint=True, destructiveHint=False, openWorldHint=False),
     # A company situation is 30-110K characters per symbol; structured output would send it twice.
     structured_output=False,
 )
@@ -243,7 +243,7 @@ def _market_params(event_types: Optional[list[str]], family: Optional[str], ques
     return params
 
 
-@mcp.tool(annotations=ToolAnnotations(title="List Real-Time Market Events", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="List Real-Time Market Events", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def list_realtime_events(
     ctx: Context,
     event_type: Annotated[
@@ -310,7 +310,7 @@ async def list_realtime_events(
     return RealtimeEventsResult(events=events)
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Get Company Snapshot", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get Company Snapshot", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_company_snapshot(
     ctx: Context,
     symbol: Annotated[str, Field(description="Covered ticker, e.g. \"AAPL\".")],
@@ -362,7 +362,7 @@ async def get_company_snapshot(
     ))
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Get Event Ontology", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get Event Ontology", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_event_ontology(
     ctx: Context,
     event_type: Annotated[

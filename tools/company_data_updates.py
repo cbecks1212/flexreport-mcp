@@ -72,7 +72,7 @@ def _not_covered(symbol: str) -> str:
             "list_options(\"tickers\") before reading this as an absence.")
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Get Earnings History", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get Earnings History", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_earnings_history(
     ctx: Context,
     symbol: Symbol,
@@ -116,7 +116,7 @@ async def get_earnings_history(
     return EarningsHistoryResult(symbol=symbol, limit=limit, count=len(rows), rows=rows, note=note)
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Get Analyst Estimates", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get Analyst Estimates", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_analyst_estimates(
     ctx: Context,
     symbol: Symbol,
@@ -166,7 +166,7 @@ async def get_analyst_estimates(
     return AnalystEstimatesResult(symbol=symbol, limit=limit, count=len(rows), rows=rows, note=note)
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Get Analyst Rating Actions", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get Analyst Rating Actions", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_analyst_rating_actions(
     ctx: Context,
     symbol: Symbol,
@@ -200,7 +200,7 @@ async def get_analyst_rating_actions(
     return RatingActionsResult(symbol=symbol, count=len(rows), rows=rows, note=note)
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Get Analyst Rating Summary", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get Analyst Rating Summary", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_analyst_rating_summary(
     ctx: Context,
     symbol: Symbol,
@@ -238,7 +238,7 @@ async def get_analyst_rating_summary(
     return RatingSummaryResult(**data)
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Get Insider Transactions", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get Insider Transactions", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_insider_transactions(
     ctx: Context,
     symbol: Symbol,
@@ -302,7 +302,7 @@ async def get_insider_transactions(
     return InsiderTransactionsResult(symbol=symbol, side=side, role=role, count=len(rows), rows=rows, note=note)
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Get Insider Activity Summary", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get Insider Activity Summary", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_insider_activity_summary(
     ctx: Context,
     symbol: Symbol,
