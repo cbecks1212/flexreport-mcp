@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "flexreport-finance",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Live market events, research reports, and 750M+ curated equity datapoints on 2,900+ US and LSE-listed companies.",
   "author": {
     "name": "Flexreport",

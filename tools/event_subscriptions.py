@@ -279,7 +279,7 @@ async def register_event_subscription(
     return _ok(await _send(ctx, "POST", "/register-subscription", json=body))
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Stream Event Subscription (Resumable)", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@mcp.tool(annotations=ToolAnnotations(title="Stream Event Subscription (Resumable)", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
 async def stream_event_subscription(
     ctx: Context,
     subscription_id: _SubscriptionId,

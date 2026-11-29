@@ -14,7 +14,7 @@ from schemas.scheduling import (
 )
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Schedule Recurring Workflow", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
+@mcp.tool(annotations=ToolAnnotations(title="Schedule Recurring Workflow", readOnlyHint=False, destructiveHint=True, openWorldHint=False))
 async def schedule_task(
     ctx: Context,
     name: Annotated[

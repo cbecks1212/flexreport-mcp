@@ -244,7 +244,7 @@ async def download_dataset(
     )
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Draft Custom Dataset", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@mcp.tool(annotations=ToolAnnotations(title="Draft Custom Dataset", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
 async def draft_custom_dataset(
     ctx: Context,
     request: Annotated[

@@ -31,7 +31,7 @@ _REPORT_SHAPING_FIELDS = (
 )
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Generate Stock Report", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
+@mcp.tool(annotations=ToolAnnotations(title="Generate Stock Report", readOnlyHint=False, destructiveHint=True, openWorldHint=False))
 async def generate_report_for_stock(
     ctx: Context,
     ticker: Annotated[str, Field(description="The ONE ticker to write a new note for, e.g. \"SNOW\".")],
@@ -394,7 +394,7 @@ async def list_available_reports(
 
 
 @mcp.tool(
-    annotations=ToolAnnotations(title="Download Report PDF", readOnlyHint=True, destructiveHint=False, openWorldHint=False),
+    annotations=ToolAnnotations(title="Download Report PDF", readOnlyHint=True, destructiveHint=False, openWorldHint=True),
     # structured_output=False: results can be very large (base64 PDFs, task results
     # like the 127 MB one behind the 2026-09-10 OOM), and structured output would
     # send them twice (text + structuredContent). The model is still the documented shape.
@@ -526,7 +526,7 @@ async def draft_user_template(
     ))
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Save PDF Template", readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
+@mcp.tool(annotations=ToolAnnotations(title="Save PDF Template", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
 async def save_user_template(
     ctx: Context,
     draft_id: Annotated[
@@ -615,7 +615,7 @@ async def save_user_template(
     return _ok(await _send(ctx, "POST", "/save-user-template", json=payload))
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Update Saved PDF Template", readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
+@mcp.tool(annotations=ToolAnnotations(title="Update Saved PDF Template", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
 async def update_user_template(
     ctx: Context,
     template: Annotated[
