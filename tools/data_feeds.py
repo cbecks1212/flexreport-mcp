@@ -326,7 +326,7 @@ async def draft_custom_dataset(
     return _ok(resp)
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Save User Dataset", readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
+@mcp.tool(annotations=ToolAnnotations(title="Save User Dataset", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=True))
 async def save_user_dataset(
     ctx: Context,
     draft_id: Annotated[str, Field(description="draft_id from draft_custom_dataset.")],
