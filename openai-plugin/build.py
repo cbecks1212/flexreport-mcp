@@ -82,7 +82,7 @@ for name, srv in servers.items():
 
 # --- review test cases vs the live tool list
 import server  # noqa: E402  registers every tool
-from core import mcp  # noqa: E402
+from core import CHATGPT_HIDDEN_TOOLS, mcp  # noqa: E402
 
 tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
 cases = oa["review"]["test_cases"]
@@ -93,6 +93,7 @@ for case in cases["positive"]:
         check(bool(case.get(key)), f"positive case missing {key}: {case.get('description')}")
     for tool in (t.strip() for t in case["tools_triggered"].split(",")):
         check(tool in tools, f"test case names unknown tool {tool!r}")
+        check(tool not in CHATGPT_HIDDEN_TOOLS, f"test case uses {tool!r}, which ChatGPT does not see")
 check("test_credentials" not in json.dumps(oa) and "reviewer_instructions" not in json.dumps(oa),
       "credentials / reviewer instructions belong in the dashboard, not the ZIP")
 for t in tools.values():

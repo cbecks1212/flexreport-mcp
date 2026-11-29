@@ -52,7 +52,44 @@ _auth_settings = AuthSettings(
 # of a standalone tool per catalogue. All read-only and public.
 
 
-mcp = FastMCP(
+# --- ChatGPT plugin tool set ------------------------------------------------
+# The OpenAI plugin connects to /mcp?client=chatgpt, and these tools are left out
+# for it: OpenAI's plugin rules forbid subscription checkout / billing links
+# (upgrade_plan, manage_billing) and tools that run operations not exposed as
+# their own tools (schedule_task; its list/delete pair is useless without it).
+# Every other request, including /mcp with no marker, sees every tool.
+CHATGPT_HIDDEN_TOOLS = frozenset({
+    "upgrade_plan",
+    "manage_billing",
+    "schedule_task",
+    "list_scheduled_tasks",
+    "delete_scheduled_task",
+})
+
+
+class FlexreportMCP(FastMCP):
+    """FastMCP that serves the ChatGPT plugin's reduced tool set when asked to."""
+
+    def _is_chatgpt(self) -> bool:
+        try:
+            request = self._mcp_server.request_context.request
+        except LookupError:  # outside a request (e.g. startup, tests)
+            return False
+        return request is not None and request.query_params.get("client") == "chatgpt"
+
+    async def list_tools(self):
+        tools = await super().list_tools()
+        if self._is_chatgpt():
+            tools = [t for t in tools if t.name not in CHATGPT_HIDDEN_TOOLS]
+        return tools
+
+    async def call_tool(self, name: str, arguments: dict[str, Any]):
+        if name in CHATGPT_HIDDEN_TOOLS and self._is_chatgpt():
+            raise ToolError(f"Unknown tool: {name}")
+        return await super().call_tool(name, arguments)
+
+
+mcp = FlexreportMCP(
     "flexreport",
     instructions=INSTRUCTIONS,
     host=os.environ.get("MCP_HOST", "0.0.0.0"),

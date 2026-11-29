@@ -3,7 +3,7 @@
   "mcpServers": {
     "flexreport": {
       "type": "streamable-http",
-      "url": "https://mcp.flexreportfinapi.com/mcp",
+      "url": "https://mcp.flexreportfinapi.com/mcp?client=chatgpt",
       "extensions": {
         "com.openai": {
           "auth": {
