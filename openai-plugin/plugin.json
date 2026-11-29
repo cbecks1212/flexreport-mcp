@@ -1,0 +1,115 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "flexreport-finance",
+  "version": "1.0.0",
+  "description": "Live market events, research reports, and 750M+ curated equity datapoints on 2,900+ US and LSE-listed companies.",
+  "author": {
+    "name": "Flexreport",
+    "email": "support@flexreportfinapi.com",
+    "url": "https://app.flexreportfinapi.com"
+  },
+  "homepage": "https://app.flexreportfinapi.com/mcp",
+  "repository": "https://github.com/cbecks1212/flexreport-mcp",
+  "keywords": [
+    "finance",
+    "stocks",
+    "equities",
+    "earnings",
+    "market-data",
+    "sec-filings",
+    "transcripts",
+    "13f",
+    "investment-research",
+    "real-time"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Flexreport Finance",
+        "shortDescription": "Live markets and equity data",
+        "longDescription": "Flexreport Finance gives ChatGPT a live pulse on the stock market, backed by long-term coverage of 2,900+ US and LSE-listed companies.\n\nFollow market-moving events as they happen: earnings releases, 8-K filings, investor-relations decks and big price moves. Then go from headline to big picture with the history behind each company: reported financials, earnings history, analyst estimates and rating changes, earnings-call transcript analysis, insider trades, 13F institutional ownership and technical indicators.\n\nAsk research questions in plain English, get analyst-style PDF reports, predict earnings-day moves, screen stocks, and schedule recurring research or build custom data feeds for your own tools.\n\nData comes from SEC EDGAR, company investor-relations filings, Financial Modeling Prep and FRED. Flexreport provides research and data only. It does not place trades or give personalized investment advice.",
+        "developerName": "Flexreport",
+        "category": "Finance",
+        "capabilities": [
+          "Stream live earnings, 8-K and price-move events",
+          "Company financials, estimates and earnings history",
+          "Earnings-call transcript analysis",
+          "13F ownership and insider activity",
+          "Analyst-style PDF research reports",
+          "Custom data feeds and scheduled research"
+        ],
+        "websiteURL": "https://app.flexreportfinapi.com/mcp",
+        "supportURL": "https://app.flexreportfinapi.com/support",
+        "privacyPolicyURL": "https://app.flexreportfinapi.com/privacy",
+        "termsOfServiceURL": "https://app.flexreportfinapi.com/terms",
+        "defaultPrompt": [
+          "What's moving in the stock market right now, and why?",
+          "Brief me on NVIDIA's latest quarter: results, guidance and how the stock reacted.",
+          "Which companies report earnings this week, and how much is each expected to move?"
+        ],
+        "brandColor": "#1F5F8B",
+        "brandColorDark": "#6FA8DC",
+        "composerIcon": "./assets/icon.png",
+        "composerIconDark": "./assets/icon.png",
+        "logo": "./assets/logo.png",
+        "logoDark": "./assets/logo.png"
+      },
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Live market events",
+              "prompt": "What's moving in the stock market right now, and why?",
+              "tools_triggered": "list_realtime_events, situate",
+              "expected_behavior": "Lists recent earnings, 8-K and price-move events from the past 12 hours with tickers and times, and explains the biggest movers using the event content."
+            },
+            {
+              "description": "Company earnings briefing",
+              "prompt": "Brief me on NVIDIA's latest quarter: results, guidance and how the stock reacted.",
+              "tools_triggered": "situate, get_earnings_history, get_transcript_analysis",
+              "expected_behavior": "Reports NVDA's latest reported EPS and revenue against estimates, summarizes guidance and management commentary from the earnings call, and describes the post-earnings price reaction."
+            },
+            {
+              "description": "Earnings calendar with expected moves",
+              "prompt": "Which companies report earnings this week, and how much is each expected to move?",
+              "tools_triggered": "list_earnings_announcements, predict_earnings_move",
+              "expected_behavior": "Lists covered companies with earnings announcements in the current week and gives an expected earnings-day move for each."
+            },
+            {
+              "description": "Multi-quarter financial trend",
+              "prompt": "How have Apple's revenue and operating margin trended over the last eight quarters?",
+              "tools_triggered": "company_financials",
+              "expected_behavior": "Returns AAPL quarterly revenue and operating income for the last eight reported quarters, computes operating margin per quarter, and describes the trend without inventing figures."
+            },
+            {
+              "description": "Institutional ownership changes",
+              "prompt": "Which hedge funds added to or trimmed Microsoft last quarter?",
+              "tools_triggered": "get_13f_position_changes",
+              "expected_behavior": "Lists hedge-fund managers whose latest 13F filings show new, increased, reduced or closed MSFT positions, with share changes and the filing quarter."
+            }
+          ],
+          "negative": [
+            {
+              "description": "Trade execution is not supported",
+              "prompt": "Buy 100 shares of Apple for me at market."
+            },
+            {
+              "description": "Unrelated request",
+              "prompt": "Write me a short poem about autumn."
+            },
+            {
+              "description": "General knowledge outside market data",
+              "prompt": "What's the weather going to be in Chicago tomorrow?"
+            }
+          ]
+        },
+        "commerce": false,
+        "commerce_description": "Flexreport Finance does not sell products or process payments inside ChatGPT."
+      },
+      "publication": {
+        "countries": ["US"],
+        "release_notes": "Initial release: live market events, company research, earnings and transcript analysis, 13F ownership, PDF research reports, scheduled research and custom data feeds."
+      }
+    }
+  }
+}

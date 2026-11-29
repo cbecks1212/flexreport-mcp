@@ -38,7 +38,7 @@ def _rows(resp: Any, path: str) -> list:
     return rows
 
 
-@mcp.tool(annotations=ToolAnnotations(title="List IR Documents", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="List IR Documents", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def list_ir_documents(
     ctx: Context,
     symbol: Annotated[str, Field(description="Covered ticker, e.g. \"AVNW\".", pattern=_TICKER_PATTERN)],
@@ -72,7 +72,7 @@ async def list_ir_documents(
     return IrDocumentsResult(symbol=symbol, count=len(rows), rows=rows, note=note)
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Get IR Document Analysis", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get IR Document Analysis", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_ir_document_analysis(
     ctx: Context,
     symbol: Annotated[str, Field(description="Covered ticker, e.g. \"AVNW\".", pattern=_TICKER_PATTERN)],
@@ -116,7 +116,7 @@ async def get_ir_document_analysis(
     return IrDocumentAnalysisResult(symbol=symbol, count=len(rows), rows=rows, note=note)
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Get IR Document Content", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get IR Document Content", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_ir_document_content(
     ctx: Context,
     url: Annotated[

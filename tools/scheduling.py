@@ -14,7 +14,7 @@ from schemas.scheduling import (
 )
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Schedule Recurring Workflow", readOnlyHint=False, destructiveHint=False))
+@mcp.tool(annotations=ToolAnnotations(title="Schedule Recurring Workflow", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
 async def schedule_task(
     ctx: Context,
     name: Annotated[
@@ -107,7 +107,7 @@ async def schedule_task(
     ))
 
 
-@mcp.tool(annotations=ToolAnnotations(title="List Scheduled Tasks", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="List Scheduled Tasks", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def list_scheduled_tasks(
     ctx: Context,
 ) -> ScheduledTasksResult:
@@ -124,7 +124,7 @@ async def list_scheduled_tasks(
     return ScheduledTasksResult(tasks=tasks)
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Delete Scheduled Task", readOnlyHint=False, destructiveHint=True, idempotentHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Delete Scheduled Task", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
 async def delete_scheduled_task(
     ctx: Context,
     task_name: Annotated[

@@ -79,7 +79,7 @@ MAX_TASK_RESULT_BYTES = int(os.environ.get("MCP_MAX_TASK_RESULT_BYTES", str(8_00
 
 
 @mcp.tool(
-    annotations=ToolAnnotations(title="Get Async Task Status", readOnlyHint=True),
+    annotations=ToolAnnotations(title="Get Async Task Status", readOnlyHint=True, destructiveHint=False, openWorldHint=False),
     # structured_output=False: results can be very large (base64 PDFs, task results
     # like the 127 MB one behind the 2026-09-10 OOM), and structured output would
     # send them twice (text + structuredContent). The model is still the documented shape.
@@ -112,7 +112,7 @@ async def get_task_status(
     return _ok(resp)
 
 
-@mcp.tool(annotations=ToolAnnotations(title="List Valid Parameter Options", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="List Valid Parameter Options", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def list_options(
     ctx: Context,
     kind: Annotated[_OptionKind, Field(description="Which catalog to list; see the kinds below.")],
@@ -220,7 +220,7 @@ async def list_options(
     return ListOptionsResult(kind=kind, options=options)
 
 
-@mcp.tool(annotations=ToolAnnotations(title="List Sub-Industries", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="List Sub-Industries", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def list_sub_industries(
     ctx: Context,
     sectors: Annotated[
@@ -262,7 +262,7 @@ async def list_sub_industries(
 # custom `generate_report_for_stock` note is the exception.
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Onboard New Symbol", readOnlyHint=False, destructiveHint=False))
+@mcp.tool(annotations=ToolAnnotations(title="Onboard New Symbol", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
 async def onboard_symbol(
     ctx: Context,
     symbol: Annotated[str, Field(description="The ticker to onboard, e.g. \"IMCR\".")],
@@ -281,7 +281,7 @@ async def onboard_symbol(
         params={"symbol": symbol},
     ))
 
-@mcp.tool(annotations=ToolAnnotations(title="Load relevant tools for user",readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Load relevant tools for user",readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def load_user_relevant_tools(ctx: Context) -> UserTools:
     """The Flexreport tools this user relies on most. Consider this as one of your first steps to create a personalized and consistent experience for the user. New users might not have any history. Empty responses can be expected.
     """
@@ -293,7 +293,7 @@ async def load_user_relevant_tools(ctx: Context) -> UserTools:
 # in Stripe. This service never touches card or account details; the caller's
 # forwarded bearer identifies the user, so neither tool takes any arguments.
 
-@mcp.tool(annotations=ToolAnnotations(title="Upgrade Plan", readOnlyHint=False, destructiveHint=False))
+@mcp.tool(annotations=ToolAnnotations(title="Upgrade Plan", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
 async def upgrade_plan(ctx: Context) -> BillingLinkResult:
     """Get a secure link for the user to upgrade or change their Flexreport Finance plan (e.g. to raise their request limit). Returns a checkout link — the user completes payment in their browser. Call this whenever the user asks to upgrade, subscribe, pay for, or change their plan, or when they've hit a usage/quota limit."""
     # /payment/upgrade-link is quota-exempt, so this is safe even after a 429.
@@ -321,7 +321,7 @@ async def upgrade_plan(ctx: Context) -> BillingLinkResult:
     )
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Manage Billing", readOnlyHint=False, destructiveHint=False))
+@mcp.tool(annotations=ToolAnnotations(title="Manage Billing", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
 async def manage_billing(ctx: Context) -> BillingLinkResult:
     """Get a link to the Stripe billing portal where the user can view invoices, update their card, or cancel their subscription. Use when the user asks to manage, change, or cancel their billing/subscription."""
     # _send forwards the caller's inbound bearer token.

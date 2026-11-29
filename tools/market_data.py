@@ -19,7 +19,7 @@ from schemas.market_data import (
 )
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Get Technical Indicator Data", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get Technical Indicator Data", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_technical_indicator_data(
     ctx: Context,
     symbol: Annotated[str, Field(description="Covered ticker, e.g. \"AAPL\" (see list_options(\"tickers\")).")],
@@ -49,7 +49,7 @@ async def get_technical_indicator_data(
     return TechnicalIndicatorResult(rows=rows)
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Detect Intraday Outlier Jumps", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Detect Intraday Outlier Jumps", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def detect_intraday_outlier_jumps(
     ctx: Context,
     symbol: Annotated[str, Field(description="Covered ticker, e.g. \"AAPL\".")],
@@ -83,7 +83,7 @@ async def detect_intraday_outlier_jumps(
     ))
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Get Aftermarket Data", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get Aftermarket Data", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_aftermarket_data(
     ctx: Context,
     symbols: Annotated[
@@ -126,7 +126,7 @@ async def get_aftermarket_data(
     return AftermarketResult(bars=bars)
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Predict Post-Earnings Move", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Predict Post-Earnings Move", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def predict_earnings_move(
     ctx: Context,
     symbols: Annotated[list[str], Field(description="Tickers to score, e.g. [\"AAPL\", \"NVDA\"].", min_length=1)],
@@ -157,7 +157,7 @@ async def predict_earnings_move(
     )
 
 
-@mcp.tool(annotations=ToolAnnotations(title="List Earnings Announcements", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="List Earnings Announcements", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def list_earnings_announcements(
     ctx: Context,
     start_date: Annotated[
@@ -210,7 +210,7 @@ async def list_earnings_announcements(
     ))
     return EarningsAnnouncementsResult(announcements=announcements)
 
-@mcp.tool(annotations=ToolAnnotations(title="Check Market Open Status", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Check Market Open Status", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def is_market_open(
     ctx: Context,
     exchange: Annotated[

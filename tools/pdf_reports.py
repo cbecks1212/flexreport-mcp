@@ -31,7 +31,7 @@ _REPORT_SHAPING_FIELDS = (
 )
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Generate Stock Report", readOnlyHint=False, destructiveHint=False))
+@mcp.tool(annotations=ToolAnnotations(title="Generate Stock Report", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
 async def generate_report_for_stock(
     ctx: Context,
     ticker: Annotated[str, Field(description="The ONE ticker to write a new note for, e.g. \"SNOW\".")],
@@ -182,7 +182,7 @@ async def generate_report_for_stock(
     ))
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Generate Research Report", readOnlyHint=False, destructiveHint=False))
+@mcp.tool(annotations=ToolAnnotations(title="Generate Research Report", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
 async def generate_research_report(
     ctx: Context,
     query: Annotated[
@@ -221,7 +221,7 @@ async def generate_research_report(
 # Structured since the backend dropped the inline base64 PDF (2026-11-02): a result is now
 # ~350 characters per symbol (link + freshness), where the base64 was 118K-744K and five
 # symbols came to 2.2M characters, so the payload no longer needs the unstructured path.
-@mcp.tool(annotations=ToolAnnotations(title="Get Latest Cached Reports", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get Latest Cached Reports", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_latest_report(
     ctx: Context,
     symbols: Annotated[
@@ -300,7 +300,7 @@ async def get_latest_report(
     ))
 
 
-@mcp.tool(annotations=ToolAnnotations(title="List Available Report Plans", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="List Available Report Plans", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def list_available_reports(
     ctx: Context,
     event_types: Annotated[
@@ -394,7 +394,7 @@ async def list_available_reports(
 
 
 @mcp.tool(
-    annotations=ToolAnnotations(title="Download Report PDF", readOnlyHint=True),
+    annotations=ToolAnnotations(title="Download Report PDF", readOnlyHint=True, destructiveHint=False, openWorldHint=False),
     # structured_output=False: results can be very large (base64 PDFs, task results
     # like the 127 MB one behind the 2026-09-10 OOM), and structured output would
     # send them twice (text + structuredContent). The model is still the documented shape.
@@ -441,7 +441,7 @@ async def download_pdf_from_url(
 _TemplateType = Literal["add_on", "bespoke"]
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Draft PDF Template Previews", readOnlyHint=False, destructiveHint=False))
+@mcp.tool(annotations=ToolAnnotations(title="Draft PDF Template Previews", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
 async def draft_user_template(
     ctx: Context,
     template: Annotated[
@@ -526,7 +526,7 @@ async def draft_user_template(
     ))
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Save PDF Template", readOnlyHint=False, destructiveHint=False, idempotentHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Save PDF Template", readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
 async def save_user_template(
     ctx: Context,
     draft_id: Annotated[
@@ -615,7 +615,7 @@ async def save_user_template(
     return _ok(await _send(ctx, "POST", "/save-user-template", json=payload))
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Update Saved PDF Template", readOnlyHint=False, destructiveHint=False, idempotentHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Update Saved PDF Template", readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
 async def update_user_template(
     ctx: Context,
     template: Annotated[
@@ -675,7 +675,7 @@ async def update_user_template(
     return _ok(await _send(ctx, "PUT", "/update-user-template", json=body))
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Get Saved PDF Template", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get Saved PDF Template", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_user_template(ctx: Context) -> UserTemplateRecord:
     """Return the PDF template this user has saved, or a 404 if they have none.
 
@@ -702,7 +702,7 @@ async def get_user_template(ctx: Context) -> UserTemplateRecord:
     return _ok(await _send(ctx, "GET", "/get-user-template"))
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Delete Saved PDF Template", readOnlyHint=False, destructiveHint=True, idempotentHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Delete Saved PDF Template", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
 async def delete_user_template(ctx: Context) -> DeleteTemplateResult:
     """Delete the user's saved PDF template so their PDFs go back to the standard layouts.
 

@@ -23,7 +23,7 @@ RiskTolerance = Annotated[
 ]
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Screen Stocks", readOnlyHint=False, destructiveHint=False))
+@mcp.tool(annotations=ToolAnnotations(title="Screen Stocks", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
 async def screen_stocks(
     ctx: Context,
     metrics: Annotated[
@@ -78,7 +78,7 @@ async def screen_stocks(
         },
     ))
 
-@mcp.tool(annotations=ToolAnnotations(title="Optimize Portfolio (Fast)", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Optimize Portfolio (Fast)", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def optimize_portfolio_default(
     ctx: Context,
     symbols: Annotated[
@@ -118,7 +118,7 @@ async def optimize_portfolio_default(
     ))
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Optimize Portfolio (LLM-Curated)", readOnlyHint=False, destructiveHint=False))
+@mcp.tool(annotations=ToolAnnotations(title="Optimize Portfolio (LLM-Curated)", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
 async def optimize_portfolio(
     ctx: Context,
     symbols: Annotated[
@@ -150,7 +150,7 @@ async def optimize_portfolio(
     ))
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Get Stock Picks", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get Stock Picks", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_stock_picks(
     ctx: Context,
     strategy_name: Annotated[
@@ -186,7 +186,7 @@ StrategyBook = Literal[
 ]
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Get Strategy Performance Summary", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get Strategy Performance Summary", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_strategy_performance_summary(
     ctx: Context,
     amount: Annotated[
@@ -216,7 +216,7 @@ async def get_strategy_performance_summary(
     return StrategyPerformanceSummaryResult(strategies=rows)
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Get Strategy Track Record", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get Strategy Track Record", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_strategy_track_record(
     ctx: Context,
     strategy_name: Annotated[
@@ -253,7 +253,7 @@ async def get_strategy_track_record(
     ))
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Get Strategy Swap Ledger", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get Strategy Swap Ledger", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_strategy_swaps(
     ctx: Context,
     strategy_name: Annotated[

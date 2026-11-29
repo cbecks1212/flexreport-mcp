@@ -29,7 +29,7 @@ FinancialType = Literal["edgar_quarterly_financials", "edgar_annual_financials",
                         "edgar_10k_financials", "edgar_eight_k", "edgar_financials_yoy_change_m"]
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Get Company Financial Statements", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get Company Financial Statements", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def company_financials(
     ctx: Context,
     symbol: Annotated[str, Field(description="Covered ticker, e.g. \"MAR\".")],
@@ -128,7 +128,7 @@ async def company_financials(
                                    note=note)
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Explore Data Catalogue", readOnlyHint=False, destructiveHint=False))
+@mcp.tool(annotations=ToolAnnotations(title="Explore Data Catalogue", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
 async def explore_data_catalogue(
     ctx: Context,
     query: Annotated[
@@ -243,7 +243,7 @@ async def explore_data_catalogue(
     ))
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Explore Data Coverage", readOnlyHint=False, destructiveHint=False))
+@mcp.tool(annotations=ToolAnnotations(title="Explore Data Coverage", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
 async def explore_data_coverage(
     ctx: Context,
     query: Annotated[
@@ -354,7 +354,7 @@ def _replay_args(values: Any = None, max_rows: Any = None) -> tuple[dict[str, An
     return extra, None
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Run Signed Drilldown Query", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Run Signed Drilldown Query", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_signed_sql_drilldown(
     ctx: Context,
     encrypted_query_token: Annotated[
@@ -470,7 +470,7 @@ def _trace_keys(keys: Any) -> tuple[Optional[str], Optional[str]]:
     return encoded, None
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Trace Numbers To Their Sources", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Trace Numbers To Their Sources", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def trace_data_sources(
     ctx: Context,
     relation: Annotated[
@@ -622,7 +622,7 @@ async def trace_data_sources(
     return _ok(await _send(ctx, "GET", "/trace-sources", params=params))
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Get Source Document Section", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get Source Document Section", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_document_section(
     ctx: Context,
     symbol: Annotated[str, Field(description="Ticker the cited call belongs to, read off the citation.")],
@@ -682,7 +682,7 @@ async def get_document_section(
     }))
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Save Data Request For Replay", readOnlyHint=False, destructiveHint=False))
+@mcp.tool(annotations=ToolAnnotations(title="Save Data Request For Replay", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
 async def save_user_query(
     ctx: Context,
     user_request: Annotated[
@@ -744,7 +744,7 @@ async def save_user_query(
     ))
 
 
-@mcp.tool(annotations=ToolAnnotations(title="List Saved Data Requests", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="List Saved Data Requests", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def list_saved_queries(
     ctx: Context,
     limit: Annotated[int, Field(description="Max rows to return, newest first.", ge=1, le=500)] = 50,
@@ -832,7 +832,7 @@ async def list_saved_queries(
     return SavedQueriesResult(count=len(rows), saved_queries=rows)
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Run Saved Data Request", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Run Saved Data Request", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def run_saved_query(
     ctx: Context,
     query_tokens: Annotated[
@@ -955,7 +955,7 @@ async def run_saved_query(
     return SavedQueryReplayResult(queries_run=len(results), results=results)
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Delete Saved Data Request", readOnlyHint=False, destructiveHint=True, idempotentHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Delete Saved Data Request", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
 async def delete_saved_query(
     ctx: Context,
     query_id: Annotated[
@@ -985,7 +985,7 @@ async def delete_saved_query(
     ))
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Get Transcript Guidance", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get Transcript Guidance", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_transcript_guidance(
     ctx: Context,
     symbol: Annotated[str, Field(description="Covered ticker, e.g. \"AAPL\".")],
@@ -1036,7 +1036,7 @@ async def get_transcript_guidance(
     return TranscriptGuidanceResult(symbol=symbol, count=len(rows), rows=rows, note=note)
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Get Transcript Analysis", readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(title="Get Transcript Analysis", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def get_transcript_analysis(
     ctx: Context,
     symbol: Annotated[str, Field(description="Covered ticker, e.g. \"AAPL\".")],
