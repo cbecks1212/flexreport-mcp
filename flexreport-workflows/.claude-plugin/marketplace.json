@@ -1,0 +1,14 @@
+{
+  "name": "flexreport-finance",
+  "owner": {
+    "name": "Flexreport Finance"
+  },
+  "description": "Flexreport Finance agent plugins: research workflows and loops built on the Flexreport Finance MCP server.",
+  "plugins": [
+    {
+      "name": "flexreport-workflows",
+      "source": "./",
+      "description": "Stock screener identifying new opportunities through ad-hoc research requests and live event streams."
+    }
+  ]
+}
