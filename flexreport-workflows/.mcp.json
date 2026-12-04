@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "flexreport": {
-      "type": "http",
-      "url": "https://mcp.flexreportfinapi.com/mcp"
-    }
-  }
-}

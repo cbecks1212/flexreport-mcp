@@ -100,6 +100,10 @@ async def situate(
 ) -> dict[str, Any]:
     """THE FIRST CALL. What is going on right now — for named companies, or for the whole market — from the backend's situation endpoints. Call it before any other flexreport tool on anything about a company, an event, or "now".
 
+    Screening for NEW opportunities (ideas, a screen, "what's worth a look", watching the
+    stream for openings)? Call get_workflow("stock-screener") first: it sequences situate
+    with the other tools.
+
     Both scopes also return `your_tools`: the tools this user relies on most, most used
     first (absent for a new user). When several next steps fit, prefer those.
 

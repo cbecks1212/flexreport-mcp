@@ -71,6 +71,10 @@ By default, a live-streaming ask gets a **dashboard** (in Claude, an Artifact) r
 
 Tools: `situate` (no symbols) → `list_realtime_events`, then `get_aftermarket_data` / `detect_intraday_outlier_jumps` and `get_latest_report`.
 
+**1c. Screening the stream for new opportunities.** *"Watch the stream and flag anything that looks like a new long."* The agent fetches the `stock-screener` workflow and runs it: it seeds leads from the last 12 hours, then triages each batch the stream returns, researches the survivors one symbol at a time (in parallel where the client runs subagents) and ranks them Pursue / Watch / Pass, with what happened, why it matters and what would confirm or break each idea. The same workflow runs an ad-hoc screen (*"mid-cap industrials with revenue growth over 15% that analysts rate Buy"*) by building the pool from the earnings-season cohort, the technical snapshot and realtime events, then checking each shortlisted name.
+
+Tools: `get_workflow("stock-screener")`, then the tools it sequences (`situate`, `list_realtime_events`, `stream_events`, `get_earnings_season_cohort`, `get_technical_snapshot`, the per-company tools and `get_latest_report`).
+
 ### 2. Reports
 
 **2a. The latest report for a specific company:** *"Pull the latest Flexreport Finance report on Snowflake and summarize what changed this quarter: guidance, margins, and anything management flagged on the call."*
@@ -83,7 +87,7 @@ Tools: `list_available_reports(report_date=<3 days ago>)`, filtered to Energy na
 
 **2c. A bespoke report built on your criteria:** *"Build me a report on large-cap US semiconductors with ROIC above 20% and net debt/EBITDA under 1x, trading above their 200-day SMA with RSI below 60. Show the fundamentals, the technicals and the latest estimate revisions for each, laid out in my saved template."*
 
-Tools: `screen_stocks`, `explore_data_catalogue` (ratios, fundamentals, estimates), `get_technical_indicator_data`, and `get_user_template`. The agent assembles the PDF in your template; set one up with `draft_user_template` → `save_user_template`.
+Tools: `get_technical_snapshot` (universe by sector, cap and trend flags), `explore_data_catalogue` (ratios, fundamentals, estimates), `get_technical_indicator_data`, and `get_user_template`. The agent assembles the PDF in your template; set one up with `draft_user_template` → `save_user_template`.
 
 ### 3. Predictive analytics
 
@@ -109,6 +113,14 @@ Tools: `explore_data_catalogue` (transcripts, fundamentals, estimates), `trace_d
 | `list_realtime_events(event_type, tickers, sector, industry, market_cap)` | `POST /get-realtime-events` | Pull live events (EPS updates, transcripts, ratings, …) from the 12h cache; each event's `report_inputs` (the ~27 KB report config) is dropped, `report_inputs_key` kept |
 | `get_company_snapshot(symbol)` | `GET /get-company-snapshot` | Structured snapshot: thesis, fundamentals, technicals, price targets, ownership, grades |
 | `get_event_ontology(event_type, family, relation, format)` | `GET /get-event-ontology` | The class-level **ontology** behind the event web — what an event **type** entails: the tables written when it fires (by layer), the events that usually follow (observed rate / lag), where the payload lives after the 12h realtime cache (`persisted_in`), which workflow refreshes each relation and its `next_run_at` (the freshness check), and which tool reads it. Symbol-independent, public, cacheable — call it **first** on any event-driven request and join it to a web node's `type` / `relation` / `family` |
+
+### Workflows (`tools/workflows.py`, `workflows/`)
+
+| Tool | Backend endpoint | What it does |
+|---|---|---|
+| `get_workflow(name)` | none (served from `workflows/<name>/`) | Returns a tested **multistep procedure** that chains the other tools, as one markdown document: the steps, decision rules and output format, then lettered appendices (e.g. triage rules, a brief to hand each subagent). The server instructions route matching asks to it. Available: `stock-screener` (new opportunities from the live stream or an ad-hoc brief). Static text: no backend call, no quota |
+
+Each workflow is also an **MCP prompt** of the same name (optional `request` argument), so clients that surface prompts can invoke it directly. To ship a new workflow, add `workflows/<name>/workflow.md` (frontmatter: `name`, `title`, `description`, `appendices`) plus its appendix files and redeploy; the tool's enum and description and the prompt list are built from the folders at startup, so clients need no install.
 
 ### Event streaming (`tools/event_subscriptions.py`)
 
@@ -230,11 +242,10 @@ Until these endpoints, the same rows were reachable only through `explore_data_c
 | `get_user_dataset_file(dataset_name, version)` | `GET /list-user-datasets` + the file at `latest_url` (or a dated version's presigned link) | Reads one of the user's datasets **as published** and returns its rows (json, jsonl, csv, tsv, xml, or rss/atom items with categories, tickers and `research_url`). This is how dashboards read a dataset, never a replay of its saved query; the file is fetched server-side without the bearer (the link is its own key) under the response size cap (authed) |
 | `delete_user_data_feed(dataset_name)` | `DELETE /delete-user-data-feed` | Removes one of the user's datasets entirely: schedule, files, fixed link and saved query. Irreversible, so the agent confirms first; a 503 is safe to retry (authed) |
 
-### Screening, portfolios & strategies (`tools/strategies.py`)
+### Portfolios & strategies (`tools/strategies.py`)
 
 | Tool | Backend endpoint | What it does |
 |---|---|---|
-| `screen_stocks(metrics, sectors, sub_sectors, market_cap, analyst_ratings, institutional_ownership, countries, price_performance)` | `POST /screen-stocks` | Screen the universe by growth metrics, sector / sub-industry, market cap, analyst ratings, institutional ownership, country, and price performance. Async → `{task_id}` (10/hour) |
 | `optimize_portfolio_default(symbols, risk_tolerance)` | `POST /optimize-symbols-non-llm` | **Default optimizer** — risk-optimized weights for a ticker list, synchronous, no LLM; unsupported tickers in `missing`, short-history ones in `dropped`. Public |
 | `optimize_portfolio(symbols, risk_tolerance, delivery)` | `POST /optimize-symbols` | Slower LLM-curated variant: multi-signal scoring + LLM curation + risk optimization. Async → `{task_id}` (10/hour) |
 | `get_stock_picks(strategy_name)` | `GET /get-stock-picks` | Latest LLM-selected stock picks for the current rebalance (optionally one strategy) |
@@ -263,7 +274,7 @@ Until these endpoints, the same rows were reachable only through `explore_data_c
 
 For a single named company, start with `situate(symbols=[symbol])` and pair it with `get_company_snapshot`. The snapshot is the **what** (where the company stands now: thesis, fundamentals, technicals, ownership, grades); situate's event web is the **why** (the episode behind it: earnings print → 8-K → transcript update → IR publication → analyst reaction, in order), plus the cards and the follow-up tools for each node. A snapshot on its own is a verdict with no evidence; the web is the evidence.
 
-Typical agent loop: default to `explore_data_catalogue(query)` for open-ended/exploratory questions (fast, interactive charts/tables). Escalate only on a crystal-clear intent — `get_latest_report(symbols)` for the existing report on a named ticker, `screen_stocks(...)` to filter the universe, or `generate_research_report(query)` for an explicit deep dive (~10-12 min, async — **poll** with `get_task_status`).
+Typical agent loop: default to `explore_data_catalogue(query)` for open-ended/exploratory questions (fast, interactive charts/tables). Escalate only on a crystal-clear intent — `get_latest_report(symbols)` for the existing report on a named ticker, `get_workflow("stock-screener")` to screen for new opportunities, or `generate_research_report(query)` for an explicit deep dive (~10-12 min, async — **poll** with `get_task_status`).
 
 Asked the same question twice — or the same question about a different company? `explore_data_catalogue` re-plans its SQL every time, so once an exploration is done the agent offers to save it: `save_user_query` stores its `query_token`s, and the backend authors a **placeholder twin** of each query — lifting the ticker, CIK list, date, interval, and count into typed slots — alongside the row's `metadata`, which names those slots and summarises what the row asks. `run_saved_query` then replays the row's `queries` exactly (the same queries against live data, in seconds, no planning step, no polling), or takes the row's `query_placeholder` tokens plus typed `values` to re-aim the request at other entities — "TGT's last 8 quarters of sales" saved yesterday answers "KSS's last 8 quarters of sales" today, deterministically and with no language model in the fill, the substituted `parameters` (and any `defaulted_parameters` / `ignored_values`) returned beside the rows; a `prompt` still covers what the agent cannot type. `list_saved_queries` is the thing to check **before** any exploration, matching the question against each row's `metadata` — `summary`, `parameters`, `datasets` — rather than its `user_request` label, and skipping rows marked `stale`; `delete_saved_query` clears one out. Pass `max_rows` on every replay, and pick the queries to run from `metadata.result_schema` so the `_constituents` companion (7,000–35,000 rows) stays out of the call. The tokens are opaque ciphertext the backend minted: pass them through unchanged, never construct or edit one, and never show one to the user.
 
@@ -287,8 +298,10 @@ core.py              the FastMCP instance, server instructions and `_send` (back
 client.py            shared httpx client + inbound-bearer forwarding
 auth_verifier.py     OAuth resource-server token validation (RS256 via the backend JWKS)
 instructions.json    server instructions (non-code copy)
+workflows/<name>/    multistep procedures served by get_workflow (workflow.md + appendices)
 tools/
   realtime_events.py     situate, list_realtime_events, company snapshot, event ontology
+  workflows.py           get_workflow + one MCP prompt per workflows/<name>/ folder
   event_subscriptions.py stream_events, register / stream / delete_event_subscription (SSE bounded reads)
   pdf_reports.py         get_latest_report, list_available_reports, generate_*, download_pdf_from_url, PDF templates
   data_exploration.py    company_financials, company_s1 / list_s1_sections, explore_data_*, signed drilldowns, trace_data_sources, document sections, saved queries
@@ -298,7 +311,7 @@ tools/
   sector_performance.py       sector price returns (median / market-cap-weighted), sector share volume by market-cap bucket
   company_data_updates.py     earnings history, analyst estimates, rating actions / summary, insider transactions / activity
   data_feeds.py          download_dataset (versioned daily feed files), user datasets (draft / save / list / delete)
-  strategies.py          screen_stocks, portfolio optimization, stock picks, strategy track records
+  strategies.py          portfolio optimization, stock picks, strategy track records
   scheduling.py          schedule / list / delete scheduled tasks
 ```
 

@@ -21,6 +21,3 @@ server.json
 
 # OpenAI plugin ZIP (built by openai-plugin/build.py)
 dist/
-
-# Plugin MCP config is a public URL with no token: commit it
-!flexreport-workflows/.mcp.json

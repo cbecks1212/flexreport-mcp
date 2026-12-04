@@ -72,8 +72,8 @@ async def schedule_task(
       "list-tickers", "list-realtime-event-options", "get-sectors",
       "get-sub-industries".
     - EXPENSIVE — max 2 per workflow, and the cron must use a literal minute and
-      at most 4 literal hours (no sub-hourly / "*" fields): "screen-stocks"
-      (`screen_stocks`), "generate-research-report" ({"query": "..."}),
+      at most 4 literal hours (no sub-hourly / "*" fields):
+      "generate-research-report" ({"query": "..."}),
       "create-full-report" (writes a new note every run, a few minutes, replacing
       the symbol's report; {"ticker": "..."} for the standard note;
       add "user_override": true plus the shaping lists `generate_report_for_stock`

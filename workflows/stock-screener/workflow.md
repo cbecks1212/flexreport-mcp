@@ -1,12 +1,13 @@
 ---
 name: stock-screener
-description: Find new stock opportunities with Flexreport Finance, from live events crossing the wire (a pasted event, "what's moving", a stream to watch) or an ad-hoc screen ("find small-cap software names with accelerating revenue", "pitch me new longs in industrials"). Runs a funnel: source candidates, triage them cheaply, research the survivors one symbol at a time, then rank them. Use whenever the user wants new ideas, a screen, or an opinion on whether an event is an opportunity. Also use it for idea-shaped questions about today's flow: "any upgrades or estimate revisions that point to an idea?", "what's worth a look today?", "anything actionable in today's earnings?"
-argument-hint: "[screen criteria | event JSON | 'live' to watch the stream]"
+title: Stock screener: find new opportunities
+appendices: triage.md, worker.md
+description: Find new stock opportunities from live events crossing the wire (a pasted event, "what's moving", watching the stream) or an ad-hoc screen ("small-cap software with accelerating revenue", "pitch me new longs in industrials", "oversold quality large caps"). Also for idea-shaped questions about today's flow ("any upgrades that point to an idea?", "anything actionable in today's earnings?") and for "is this event an opportunity?". A multistep screener: source candidates, triage them, research the survivors one symbol at a time, rank them Pursue / Watch / Pass.
 ---
 
 # Stock screener
 
-Find new opportunities by narrowing many candidates to a few names that are worth the user's time. The Flexreport Finance MCP server supplies the tools (called by their bare names here; your client prefixes them, e.g. `mcp__flexreport__situate`). This skill supplies the order, the loops and the decision rules.
+Find new opportunities by narrowing many candidates to a few names that are worth the user's time. The Flexreport Finance MCP server supplies the tools (called by their bare names here; your client prefixes them, e.g. `mcp__flexreport__situate`). This workflow supplies the order, the loops and the decision rules. Follow it step by step; the appendices at the end hold the triage rules (A) and the per-symbol research brief (B).
 
 There are two entry modes, and both run the same funnel:
 
@@ -25,7 +26,7 @@ No single path fits every event. The procedure below sets the order and the stop
 
 - **Use only Flexreport.** Do not fill gaps with web search or sec.gov. Name the gap instead: "no Q3 transcript on file".
 - **Never pull an unfiltered realtime list.** `list_realtime_events(event_type="biggest_mover")` with no `tickers` returns ~55 events and ~470K characters. Get the tickers from `situate` first, then narrow every `list_realtime_events` call with `tickers=[...]`.
-- **Prefer synchronous set-level calls to async jobs.** The cohort, snapshot and realtime tools answer in seconds. `explore_data_catalogue` takes minutes and is limited to 20 calls an hour, so use it only for criteria nothing else can test, and at most once per screen.
+- **Prefer synchronous calls to async jobs.** The cohort, snapshot, realtime and per-company tools answer in seconds. `explore_data_catalogue` is queued behind other heavy jobs and can sit PENDING for minutes, so never let a screen depend on it: test criteria with synchronous calls, and use explore only for something nothing else can test. If you start one, keep working in parallel, and if it hasn't finished when the synchronous screen is done, say so and go on.
 - **Weigh evidence, not price targets.** Estimate revisions, guidance, insider trades from the open market, 13F flows and the stated reasoning count. Price targets are context at most.
 - **Clean the numbers.** Event payloads carry float noise ("9.18999999..."), even inside the summary text: round it. `intraday_return` and `return_*` are fractions (0.088 = 8.8%). `biggest_mover` is the gainers list (always positive); losers come from `biggest_loser`. The sector-performance tools return percents already.
 - **Treat an empty result as a fact about the cache, not the market.** An empty realtime list means the 12-hour cache is cold for that type. Say so.
@@ -40,7 +41,7 @@ No single path fits every event. The procedure below sets the order and the stop
 
 ### Ad-hoc mode: a multistep screen
 
-This procedure *is* the screener. Don't use `screen_stocks`: build the pool yourself, so every filter is one you can see, explain and loosen.
+This procedure *is* the screener: build the pool yourself from the tools below, so every filter is one you can see, explain and loosen.
 
 **a. Split the brief into criteria** and file each one by where Flexreport can test it:
 
@@ -51,7 +52,7 @@ This procedure *is* the screener. Don't use `screen_stocks`: build the pool your
 | Trend / technical | "oversold", "above the 200-day", "breakout", "momentum" | `get_technical_snapshot(sectors, marketcap_types, sp_index, <flags>, indicators, limit≤500)` | 1 sync call |
 | Event-driven | "upgraded this week", "moving today", "new 13F stake" | `situate` (no symbols), then `list_realtime_events(event_type, sector=[...], market_cap=[...])` | 1-3 sync calls |
 | Flexreport's own ideas | "what are your models long" | `get_stock_picks`; `get_strategy_swaps` for recent adds | 1 sync call |
-| Multi-period fundamentals | "revenue growth > 15% YoY", "margins expanding 3 quarters", "FCF positive" | shortlist ≤ 15: `company_financials(symbol, limit=5, line_items=[...])` per name, in parallel. Sector-wide: one `explore_data_catalogue` (async, 1-5 min, 20/hour) | per name, or 1 async |
+| Multi-period fundamentals | "revenue growth > 15% YoY", "margins expanding 3 quarters", "FCF positive" | `company_financials(symbol, limit=5, line_items=[<1-2 items>])` per name, **in parallel**, across the top ~30 of the ranked pool (sync, seconds each) | per name |
 | Analyst stance | "rated Buy", "recent upgrades" | `get_analyst_rating_summary(symbol)` per shortlisted name | per name |
 | Ownership / insiders | "hedge funds adding", "insider buying" | `get_insider_activity_summary`, `get_13f_ownership_by_manager_type` per name; `get_13f_position_changes(cik)` to start from a manager | per name |
 
@@ -59,9 +60,9 @@ Check enum values before using them (`list_options("sectors" | "market_cap" | "c
 
 **b. Build the base pool** from the cheapest set-level source that matches the core of the brief: the cohort for fundamentals, the snapshot for technicals, realtime for events. When the brief spans two of these, call both and **intersect on symbol**. A name in both pools beats one in either.
 
-**c. Apply per-symbol criteria to a shortlist of at most 15.** Rank the pool by how strongly it hits the set-level criteria, take the top 15, then run the per-name checks (financials, analyst stance, ownership) **in parallel, in one message**. Keep these checks lean: `company_financials(symbol, limit=5, line_items=[<only the 1-3 items the criterion needs>])`. Use one `get_technical_snapshot(symbols=[...], limit=<n>)` for the whole shortlist; never loop it.
+**c. Apply per-symbol criteria to the ranked pool.** Rank the pool by how strongly it hits the set-level criteria (surprise size, EPS growth, distance above trend). Test the cheapest per-name criterion (usually `company_financials`) on the top ~30 **in parallel, in one message**, then the next criterion (analyst stance, ownership) on the names that pass, down to a shortlist of at most 15. Keep count at every step: the output reports the funnel ("cohort 129 → beats 74 → revenue growth > 15% 18 → Buy-rated 11 → researched 5"). Keep these checks lean: `company_financials(symbol, limit=5, line_items=[<only the 1-3 items the criterion needs>])`. Use one `get_technical_snapshot(symbols=[...], limit=<n>)` for the whole shortlist; never loop it.
 
-**d. Before reusing a sector-wide `explore_data_catalogue` screen,** check `list_saved_queries`. A saved screen of the same shape re-runs in seconds via `run_saved_query(..., values={...})`. After a new exploration-backed screen, offer once to save it so the user can rerun it later.
+**d. A saved screen beats a new one.** If the user has saved a screen of the same shape (`list_saved_queries`; the list is large, so scan it for a matching `metadata.summary`), `run_saved_query(..., values={...})` re-runs it synchronously in seconds.
 
 **e. If the pool comes back empty,** relax ONE criterion (the least central to the brief) and say which. If it comes back huge, tighten the cap bucket or add a trend flag before shortlisting.
 
@@ -69,7 +70,7 @@ Optional context for any screen: `get_sector_price_performance` (is the sector l
 
 ## 2. Triage (no per-symbol calls yet)
 
-Cut to **at most 5 names** (or the number the user asked for) using only what is already in hand. Cut the weakest first, never by order of arrival. Name the strongest name you cut as "next up". See `references/triage.md` for the per-event-type rules. In short:
+Cut to **at most 5 names** (or the number the user asked for) using only what is already in hand. Cut the weakest first, never by order of arrival. Name the strongest name you cut as "next up". See **Appendix A** for the per-event-type rules. In short:
 
 - **Is the event material?** An earnings beat or miss with a guide change, an 8-K with a real transaction, a big mover that is an outlier on today's intraday tape, a 13F new position by a meaningful manager, or an analyst upgrade or downgrade all qualify. A purely technical drift on thin dollar volume does not.
 - **Is the stock investable?** Drop micro-liquidity names (`adv_dollar_30d` well under $5M) unless the user asked for small caps.
@@ -80,7 +81,7 @@ Write down what you dropped and why, in one line each. That list goes in the out
 
 ## 3. Research the survivors (the per-symbol loop)
 
-Research each surviving symbol separately with the same procedure. When there are **3 or more** and the `screener-worker` agent is available (Claude Code, Cowork), dispatch one per symbol **in parallel** (one message, several Agent calls). Give each worker:
+Research each surviving symbol separately with the same procedure. **If you have a subagent tool (in Claude Code, the Agent/Task tool) and 3 or more survivors, dispatch one subagent per symbol in parallel** (one message, several agent calls) rather than researching them one after another in your own context: each gets a clean context, and the cards come back comparable. Give each subagent the **Appendix B** brief verbatim, followed by:
 
 ```
 symbol: <TICKER>
@@ -90,12 +91,13 @@ evidence: <what you already fetched for this name: the financial rows, analyst c
 brief: <the user's ask in one line>
 ```
 
-With one or two names, or where the agent isn't available (claude.ai chat ignores plugin agents), run these steps inline for each name in turn. Write each card before starting the next name, and batch calls that take several symbols (`get_technical_snapshot`, `get_latest_report`) across the survivors:
+With one or two names, or where your client has no subagents (e.g. claude.ai chat), follow Appendix B yourself for each name in turn. Write each card before starting the next name, and batch calls that take several symbols (`get_technical_snapshot`, `get_latest_report`) across the survivors. In short:
 
 1. **Anchor**: `situate(symbols=[S])`, with `event_type` + `card_types` set to the trigger's type in live mode. This gives you what happened and in what order, what is coming next, and the `fetch` / `read_by` hints for the next calls.
 2. **Follow the catalyst** the anchor points to: the event payload (`list_realtime_events(event_type, tickers=[S])` while it is still in the 12h cache), earnings (`get_earnings_history`, `get_transcript_guidance`), the deck (`get_ir_document_analysis`), the tape (`detect_intraday_outlier_jumps` during market hours, `get_technical_snapshot(symbols=[S])`).
-3. **Corroborate**: does it have legs? Check insiders (`get_insider_activity_summary`), analysts (`get_analyst_rating_actions`, `get_analyst_estimates` for revisions), institutions (the ownership block of `get_company_snapshot`, or `get_13f_ownership_by_manager_type`), and the next catalyst date (`list_earnings_announcements(symbols=[S])`).
-4. **Pull Flexreport's research**: `get_latest_report([S])`. Use its `stale` / `age_hours` to say how current it is. If the verdict hinges on it, the report is fresh, and you have a shell, read it as text (`pdftotext`), never as page images, which flood the context.
+3. **Value it**: price against consensus forward EPS (`get_analyst_estimates`), and free-cash-flow yield when the financials are in hand. A great quarter at a price that already discounts it is a Watch, not a Pursue.
+4. **Corroborate**: does it have legs? Check insiders (`get_insider_activity_summary`), analysts (`get_analyst_rating_actions`, `get_analyst_estimates` for revisions), institutions (the ownership block of `get_company_snapshot`, or `get_13f_ownership_by_manager_type`), and the next catalyst date (`list_earnings_announcements(symbols=[S])`).
+5. **Pull Flexreport's research**: `get_latest_report([S])`. Use its `stale` / `age_hours` to say how current it is. If the verdict hinges on it, the report is fresh, and you have a shell, read it as text (`pdftotext`), never as page images, which flood the context.
 
 The output of each name is a **card** (format below). Keep the raw tool output out of the final answer.
 
@@ -123,9 +125,9 @@ Lead with a one-line take on the batch ("2 of 14 movers are worth a look; the re
 Data gaps: <only if any>.  Report: <age, fresh/stale>.
 ```
 
-Start with the take, not with process ("I loaded the skill...", "Let me..."). Don't paste presigned report URLs into cards: give the report's age, and offer the link.
+Start with the take, not with process ("I fetched the workflow...", "Let me..."). Don't paste presigned report URLs into cards: give the report's age, and offer the link.
 
-Close with **Screened out:** one line per dropped name and reason, then the filters or event types you used, so the user can rerun or tighten the screen.
+Close with the **funnel** (how many names at each step), then **Screened out:** one line per dropped name and reason, then the filters or event types you used, so the user can rerun or tighten the screen.
 
 ## Live loop
 

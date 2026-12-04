@@ -1,6 +1,6 @@
 # Triage rules by event type
 
-Use these rules in step 2 of the stock-screener skill. Apply them to what is already in hand (the event payload or the pool rows) before making any per-symbol call. The thresholds are defaults: tighten or loosen them to fit the user's brief, and say so.
+Use these rules in step 2 (Triage) of the stock-screener workflow. Apply them to what is already in hand (the event payload or the pool rows) before making any per-symbol call. The thresholds are defaults: tighten or loosen them to fit the user's brief, and say so.
 
 ## market_movement (biggest_mover, biggest_gainer, biggest_loser)
 

@@ -10,6 +10,7 @@ and the realtime tools first, since they route everything else.
 
 from tools import (  # noqa: F401  (imported for their registration side effects)
     realtime_events,
+    workflows,
     event_subscriptions,
     pdf_reports,
     data_exploration,
@@ -27,6 +28,7 @@ from tools import (  # noqa: F401  (imported for their registration side effects
 
 __all__ = [
     "realtime_events",
+    "workflows",
     "event_subscriptions",
     "pdf_reports",
     "data_exploration",
