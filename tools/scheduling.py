@@ -28,8 +28,11 @@ async def schedule_task(
         Field(description="Ordered 1-8 steps; the first must be a fetch. Fetch: {\"kind\": \"fetch\", "
                           "\"endpoint\": \"<allowlisted kebab-case path, no leading slash>\", \"params\": {...}, "
                           "\"label\": \"...\"}. Transform: {\"kind\": \"transform\", \"instruction\": "
-                          "\"<=2000 chars, applied to all prior results>\", \"label\": \"...\"}. `label` is an "
-                          "optional unique lowercase slug (default step_{i}). The last step's output is delivered.",
+                          "\"<=2000 chars, applied to all prior results>\", \"label\": \"...\"}. Tool: {\"kind\": \"tool\", "
+                          "\"tool\": \"<allowlisted Flexreport tool name>\", \"params_instruction\": \"<=2000 chars: how "
+                          "to build its arguments from prior results>\", \"max_calls\": 1-5, \"label\": \"...\"}. "
+                          "`label` is an optional unique lowercase slug (default step_{i}). The last step's output "
+                          "is delivered.",
               min_length=1, max_length=8),
     ],
     regular_cron: Annotated[
@@ -46,6 +49,10 @@ async def schedule_task(
     """Save a multi-step WORKFLOW (upsert by `name`) and attach a recurring cron
     schedule for its delivery.
 
+    Tracking companies through earnings ("track X's earnings", "keep me posted on
+    X's report")? Call get_workflow("earnings-tracker") first: it builds the tracker
+    steps and cron for you.
+
     Use this when the user wants a sequence of platform calls delivered ON A
     SCHEDULE / repeatedly (e.g. "every weekday morning pull 8-K releases, screen
     for cheap large-caps, and email me the overlaps as a table"). For a ONE-OFF
@@ -58,6 +65,19 @@ async def schedule_task(
     two event sets by symbol and build a table"), and each step's `label` keys its
     result. The LAST step's output is what gets delivered, so end table/summary
     workflows with a transform.
+
+    A TOOL step pins a Flexreport tool; at fire time a model fills in its arguments
+    from the prior results by following `params_instruction`, and runs up to
+    `max_calls` calls (1-5, default 3). Use it when a step must follow the day's data,
+    e.g. "one get_company_snapshot call per symbol the previous transform kept".
+    Allowlisted tools: get_company_snapshot, get_latest_report,
+    get_technical_indicator_data, detect_intraday_outlier_jumps, get_aftermarket_data,
+    predict_earnings_move, list_earnings_announcements, list_realtime_events,
+    get_stock_picks, get_strategy_performance_summary, get_strategy_track_record,
+    get_strategy_swaps, is_market_open, list_options, list_sub_industries; and,
+    EXPENSIVE (max_calls=1, counted in the 2-per-workflow cap): explore_data_catalogue,
+    generate_report_for_stock, generate_research_report, optimize_portfolio,
+    optimize_portfolio_default.
 
     Allowlisted fetch endpoints (anything else is rejected with a 422 at save
     time; `params` takes the same keys as the matching tool):

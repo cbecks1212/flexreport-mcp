@@ -75,6 +75,10 @@ Tools: `situate` (no symbols) → `list_realtime_events`, then `get_aftermarket_
 
 Tools: `get_workflow("stock-screener")`, then the tools it sequences (`situate`, `list_realtime_events`, `stream_events`, `get_earnings_season_cohort`, `get_technical_snapshot`, the per-company tools and `get_latest_report`).
 
+**1d. Tracking companies through earnings.** *"Track Adobe and Broadcom through earnings next week and keep me posted."* The agent fetches the `earnings-tracker` workflow, confirms the report dates (`list_earnings_announcements`, `predict_earnings_move`), writes a one-line pre-brief per name (consensus, expected move, last guide, what to watch) and saves a tracker with `schedule_task`. The tracker is an 8-step saved workflow that Flexreport fires at 07:30 and 19:30 ET through the reporting window (12 hours apart, matching the event cache, so each event reaches exactly one update). Each fire pulls the cycle's events (print, 8-K, deck, call, 10-Q, ratings, estimates, movers), Flexreport's latest research, after-hours bars and snapshots, and emails an update judged against the pre-brief. No session has to stay open. When the print is in reach, the agent can also watch it live with `stream_events`.
+
+Tools: `get_workflow("earnings-tracker")`, then `predict_earnings_move`, `get_analyst_estimates`, `get_transcript_guidance`, `situate`, `schedule_task` (with `tool` steps) and `list_scheduled_tasks`.
+
 ### 2. Reports
 
 **2a. The latest report for a specific company:** *"Pull the latest Flexreport Finance report on Snowflake and summarize what changed this quarter: guidance, margins, and anything management flagged on the call."*
@@ -118,7 +122,7 @@ Tools: `explore_data_catalogue` (transcripts, fundamentals, estimates), `trace_d
 
 | Tool | Backend endpoint | What it does |
 |---|---|---|
-| `get_workflow(name)` | none (served from `workflows/<name>/`) | Returns a tested **multistep procedure** that chains the other tools, as one markdown document: the steps, decision rules and output format, then lettered appendices (e.g. triage rules, a brief to hand each subagent). The server instructions route matching asks to it. Available: `stock-screener` (new opportunities from the live stream or an ad-hoc brief). Static text: no backend call, no quota |
+| `get_workflow(name)` | none (served from `workflows/<name>/`) | Returns a tested **multistep procedure** that chains the other tools, as one markdown document: the steps, decision rules and output format, then lettered appendices (e.g. triage rules, a brief to hand each subagent). The server instructions route matching asks to it. Available: `stock-screener` (new opportunities from the live stream or an ad-hoc brief) and `earnings-tracker` (follow companies through an earnings cycle as a saved schedule Flexreport runs, or live). Static text: no backend call, no quota |
 
 Each workflow is also an **MCP prompt** of the same name (optional `request` argument), so clients that surface prompts can invoke it directly. To ship a new workflow, add `workflows/<name>/workflow.md` (frontmatter: `name`, `title`, `description`, `appendices`) plus its appendix files and redeploy; the tool's enum and description and the prompt list are built from the folders at startup, so clients need no install.
 
