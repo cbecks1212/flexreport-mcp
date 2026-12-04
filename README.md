@@ -160,6 +160,7 @@ Default delivery for a live-streaming ask is a dashboard (in Claude, an Artifact
 | Tool | Backend endpoint | What it does |
 |---|---|---|
 | `get_technical_indicator_data(symbol, indicator, start_date, end_date)` | `GET /technical-indicator-endpoint` | Daily history of one technical indicator (from `list_options("technical_indicators")`) over an inclusive `YYYY-MM-DD` range (authed) |
+| `get_technical_snapshot(symbols, sectors, marketcap_types, sp_index, indicators, price_above_50_sma, price_above_200_sma, sma_50_above_200, rsi_overbought, rsi_oversold, macd_buy, limit)` | `POST /technical-snapshot` | **Latest daily technical indicators for many symbols in one call** (max 200 symbols), or a screen of the universe by sector, market cap, S&P 500 membership and stored signal flags. `indicators` from sma, ema, rsi, macd, bollinger_bands, adx, atr, obv, stoch, mfi, cci, mom, roc, willr, sar, aroon (server default sma, rsi, macd, atr, obv). Rows are largest market cap first, up to `limit` (1-500, server default 50; set it to at least the number of symbols passed). `is_50_sma_higher` / `is_200_sma_higher` are TRUE when that SMA is **above** the close (price below its average). Every argument is optional and unset ones are left out of the body. Returns the endpoint's `{rows, not_covered}` as is; use `get_technical_indicator_data` only for one symbol's history or for `not_covered` symbols (authed) |
 | `detect_intraday_outlier_jumps(symbol, frequency, zscore_threshold)` | `GET /detect-intraday-outlier-jumps` | Live look at today's 1-min tape; at `frequency` (from `list_options("intraday_frequency")`); flags bars whose move is a daily-sigma outlier (synchronous, authed) |
 | `get_aftermarket_data(symbols, start_datetime, end_datetime)` | `POST /get-aftermarket-data` | Query **stored** after-hours 15-minute bars (open/high/low/close/volume, 16:00-20:00 ET) for symbols over an ET datetime range; rows ordered symbol, bar time DESC (defaults to today, authed, 300/min) |
 | `predict_earnings_move(symbols)` | `POST /predict-earnings-announcement-move` | Expected size of each stock's move on its next earnings reaction (e.g. NFLX `expected_move` 0.10, about 10%), next to its own historical average |
@@ -292,7 +293,7 @@ tools/
   pdf_reports.py         get_latest_report, list_available_reports, generate_*, download_pdf_from_url, PDF templates
   data_exploration.py    company_financials, company_s1 / list_s1_sections, explore_data_*, signed drilldowns, trace_data_sources, document sections, saved queries
   utility.py             get_task_status, list_options, list_sub_industries, onboard_symbol, billing
-  market_data.py         technical indicators, intraday outliers, after-hours bars, earnings calendar + move prediction, market status
+  market_data.py         technical indicators + multi-symbol snapshot, intraday outliers, after-hours bars, earnings calendar + move prediction, market status
   institutional_ownership.py  13F position changes, ownership by manager type, portfolio allocation
   sector_performance.py       sector price returns (median / market-cap-weighted), sector share volume by market-cap bucket
   company_data_updates.py     earnings history, analyst estimates, rating actions / summary, insider transactions / activity

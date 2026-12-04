@@ -1,10 +1,12 @@
 """Market data tools: technical indicators, intraday outliers, after-hours bars, earnings calendar, market status."""
 
+import json
 from datetime import datetime
 from typing import Annotated, Any, Literal, Optional
 from zoneinfo import ZoneInfo
 
 from mcp.server.fastmcp import Context
+from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
@@ -16,7 +18,21 @@ from schemas.market_data import (
     IntradayOutlierResult,
     MarketOpenResult,
     TechnicalIndicatorResult,
+    TechnicalSnapshotResult,
 )
+
+# Same values as Sector / MarketCapType in tools/earnings_season.py. Not imported from there:
+# importing that module here would register its tools ahead of their place in tools/__init__.
+_Sector = Literal[
+    "Basic Materials", "Communication Services", "Consumer Cyclical", "Consumer Defensive", "Energy",
+    "Financial Services", "Healthcare", "Industrials", "Real Estate", "Technology", "Utilities",
+]
+_MarketCapType = Literal["Micro-cap", "Small-cap", "Medium-cap", "Large-cap", "Mega-cap"]
+SnapshotIndicator = Literal[
+    "sma", "ema", "rsi", "macd", "bollinger_bands", "adx", "atr", "obv",
+    "stoch", "mfi", "cci", "mom", "roc", "willr", "sar", "aroon",
+]
+_SignalFlag = Annotated[Optional[bool], Field(description="Filter on this stored signal flag. Omit to not filter on it.")]
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Technical Indicator Data", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
@@ -47,6 +63,112 @@ async def get_technical_indicator_data(
         },
     ))
     return TechnicalIndicatorResult(rows=rows)
+
+
+@mcp.tool(annotations=ToolAnnotations(title="Get Technical Snapshot", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+async def get_technical_snapshot(
+    ctx: Context,
+    symbols: Annotated[
+        Optional[list[str]],
+        Field(description="Only these tickers, e.g. [\"AAPL\", \"MSFT\"] (max 200). Omit to screen the universe.",
+              max_length=200),
+    ] = None,
+    sectors: Annotated[
+        Optional[list[_Sector]],
+        Field(description="Only these sectors, e.g. [\"Technology\", \"Energy\"]. Omit for all 11."),
+    ] = None,
+    marketcap_types: Annotated[
+        Optional[list[_MarketCapType]],
+        Field(description="Only these market-cap buckets, e.g. [\"Large-cap\", \"Mega-cap\"]. Omit for all five."),
+    ] = None,
+    sp_index: Annotated[
+        Optional[bool],
+        Field(description="true = only S&P 500 members; false = only non-members. Omit for both."),
+    ] = None,
+    indicators: Annotated[
+        Optional[list[SnapshotIndicator]],
+        Field(description="Indicator columns to return. Omit for the server default: sma, rsi, macd, atr, obv."),
+    ] = None,
+    price_above_50_sma: _SignalFlag = None,
+    price_above_200_sma: _SignalFlag = None,
+    sma_50_above_200: _SignalFlag = None,
+    rsi_overbought: _SignalFlag = None,
+    rsi_oversold: _SignalFlag = None,
+    macd_buy: _SignalFlag = None,
+    limit: Annotated[
+        Optional[int],
+        Field(description="Max rows (1-500; server default 50). Set it to at least the number of symbols passed.",
+              ge=1, le=500),
+    ] = None,
+) -> TechnicalSnapshotResult:
+    """Latest daily technical indicators for many symbols in one call, or a screen of the universe by sector, market cap, S&P 500 membership and stored signal flags.
+
+    Use this for the latest values across several symbols, or to screen. Use
+    get_technical_indicator_data only for one symbol's history over a date range, or for
+    symbols listed in `not_covered`. Do not loop get_technical_indicator_data over symbols
+    or indicators to get latest values.
+
+    Every argument is optional; unset ones are left out of the request. Filters given
+    together are ANDed. The signal flags (price_above_50_sma, price_above_200_sma,
+    sma_50_above_200, rsi_overbought, rsi_oversold, macd_buy) filter on flags stored with
+    the snapshot, e.g. rsi_oversold=true for oversold names.
+
+    `indicators` picks the columns: sma, ema, rsi, macd, bollinger_bands, adx, atr, obv,
+    stoch, mfi, cci, mom, roc, willr, sar, aroon. Omitted, the server returns sma, rsi,
+    macd, atr, obv.
+
+    Rows are largest market cap first, up to `limit` (server default 50, max 500). When
+    passing `symbols`, set `limit` to at least the number of symbols passed, or the
+    smallest names are cut.
+
+    Returns the endpoint's response as is: {"rows", "not_covered"}. A row is {symbol,
+    sector, industry, marketcap_type, as_of_date, close} plus the requested indicator
+    columns.
+    - is_50_sma_higher / is_200_sma_higher are TRUE when that SMA is ABOVE the close, i.e.
+      the price is BELOW its average. Do not read them as "price above SMA".
+    - not_covered lists requested symbols with no snapshot row.
+
+    A 422 means an argument failed validation. A 401 means the sign-in expired (your MCP
+    client re-runs OAuth). A 429 means the rate limit or the plan quota was hit. Requires
+    auth (your MCP client attaches the OAuth bearer automatically); counts toward plan quota.
+    """
+    body: dict[str, Any] = {}
+    if symbols:
+        body["symbols"] = symbols
+    if sectors:
+        body["sectors"] = sectors
+    if marketcap_types:
+        body["marketcap_types"] = marketcap_types
+    if indicators:
+        body["indicators"] = indicators
+    # False is a real filter for every bool below, so test for None
+    flags = {
+        "sp_index": sp_index,
+        "price_above_50_sma": price_above_50_sma,
+        "price_above_200_sma": price_above_200_sma,
+        "sma_50_above_200": sma_50_above_200,
+        "rsi_overbought": rsi_overbought,
+        "rsi_oversold": rsi_oversold,
+        "macd_buy": macd_buy,
+    }
+    body.update({k: v for k, v in flags.items() if v is not None})
+    if limit is not None:
+        body["limit"] = limit
+
+    resp = await _send(ctx, "POST", "/technical-snapshot", json=body)
+    if isinstance(resp, dict) and "HTTP 422" in str(resp.get("error", "")):
+        detail = resp.get("detail")
+        if detail not in (None, "") and not isinstance(detail, str):
+            detail = json.dumps(detail, default=str)
+        raise ToolError(
+            "/technical-snapshot rejected the arguments (HTTP 422): check symbols (max 200), sectors and "
+            "marketcap_types (exact enum values), indicators (listed in the tool description) and limit (1-500)."
+            + (f" Backend detail: {str(detail)[:1000]}" if detail not in (None, "") else "")
+        )
+    data = _ok(resp)
+    if not isinstance(data, dict):
+        raise ToolError(f"Unexpected /technical-snapshot response: {str(data)[:500]}")
+    return TechnicalSnapshotResult.model_validate(data)
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Detect Intraday Outlier Jumps", readOnlyHint=True, destructiveHint=False, openWorldHint=False))

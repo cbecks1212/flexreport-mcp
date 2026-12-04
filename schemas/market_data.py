@@ -27,6 +27,31 @@ class TechnicalIndicatorResult(BaseModel):
     )
 
 
+class TechnicalSnapshotRow(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    symbol: Optional[str] = Field(None, description="Ticker the row belongs to.")
+    sector: Optional[str] = None
+    industry: Optional[str] = None
+    marketcap_type: Optional[str] = Field(None, description="Micro-cap | Small-cap | Medium-cap | Large-cap | Mega-cap.")
+    as_of_date: Optional[str] = Field(None, description="Trading day the indicator values are for, YYYY-MM-DD.")
+    close: Optional[float] = Field(None, description="Daily close on as_of_date.")
+
+
+class TechnicalSnapshotResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    rows: list[TechnicalSnapshotRow] = Field(
+        description="One row per symbol, largest market cap first, up to limit. Beyond the fields above, "
+                    "columns are the requested indicators. is_50_sma_higher / is_200_sma_higher are TRUE "
+                    "when that SMA is ABOVE the close (price below its average)."
+    )
+    not_covered: list[str] = Field(
+        default_factory=list,
+        description="Requested symbols with no snapshot row; use get_technical_indicator_data for these.",
+    )
+
+
 class IntradayPoint(BaseModel):
     model_config = ConfigDict(extra="allow")
 
