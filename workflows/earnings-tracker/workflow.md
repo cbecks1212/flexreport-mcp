@@ -81,5 +81,5 @@ Follow **Appendix A**. In short:
 Lead with the result, not your process (no "I fetched the workflow..."). Keep it short:
 - **What is tracked:** each name, its report date and time, and the pre-brief line.
 - **When updates arrive:** Updates can arrive throughout the day. The goal is to tell the user as soon as possible.
-- **What each update holds:** what landed, how it compares with the pre-brief, the reaction, and which stage is next. When nothing is new it is one line.
+- **What each update holds:** what landed, how it compares with the pre-brief, the reaction, and which stage is next. When nothing is new, no email is sent.
 - **How to stop it:** `delete_scheduled_task("<task_name>")`. The cron has no year, so the schedule would fire on the same dates next year. Offer to delete it once the 10-Q has landed.
