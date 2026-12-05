@@ -183,6 +183,11 @@ async def stream_events(
     """Listen for realtime events as they publish — a bounded read of the backend's
     ad-hoc SSE stream (`GET /events`), filter passed inline, nothing saved server-side.
 
+    SCREENING THE STREAM FOR OPPORTUNITIES ("watch the stream for new ideas", "flag
+    anything worth a look"): call get_workflow("stock-screener") first. Its live loop
+    seeds leads from the 12h cache, then triages and researches each batch this tool
+    returns; you run that procedure yourself, read by read.
+
     DEFAULT DELIVERY — BUILD A DASHBOARD: when the user asks to stream / watch / keep
     listening for live events, build a live dashboard (in Claude, an Artifact) whose
     page calls this tool in its own loop, carrying `cursor` from read to read, and

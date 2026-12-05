@@ -1,4 +1,4 @@
-"""Strategy tools: screening, portfolio optimization, stock picks, strategy track records."""
+"""Strategy tools: portfolio optimization, stock picks, strategy track records."""
 
 from typing import Annotated, Literal, Optional
 
@@ -14,7 +14,6 @@ from schemas.strategies import (
     StrategyPerformanceSummaryResult,
     StrategySwapsResult,
     StrategyTrackRecordResult,
-    TaskAccepted,
 )
 
 RiskTolerance = Annotated[
@@ -22,61 +21,6 @@ RiskTolerance = Annotated[
     Field(description="Which risk profile is marked as recommended; omit for the optimizer default."),
 ]
 
-
-@mcp.tool(annotations=ToolAnnotations(title="Screen Stocks", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
-async def screen_stocks(
-    ctx: Context,
-    metrics: Annotated[
-        Optional[dict[str, bool | float]],
-        Field(description="Financial-growth criteria: metric name -> threshold (number) or required flag "
-                          "(bool), e.g. {\"revenue_growth\": 0.1, \"positive_eps\": true}. Interpreted "
-                          "by the screener, not enum-validated."),
-    ] = None,
-    sectors: Annotated[Optional[list[str]], Field(description="Sector values from list_options(\"sectors\").")] = None,
-    sub_sectors: Annotated[
-        Optional[list[str]], Field(description="Sub-industry values from list_sub_industries([...]).")
-    ] = None,
-    market_cap: Annotated[
-        Optional[list[str]],
-        Field(description="Market-cap buckets from list_options(\"market_cap\"), e.g. \"Small-cap\", \"Large-cap\"."),
-    ] = None,
-    analyst_ratings: Annotated[
-        Optional[list[str]], Field(description="Analyst consensus ratings to keep, e.g. [\"Buy\", \"Strong Buy\"].")
-    ] = None,
-    institutional_ownership: Annotated[
-        Optional[dict[str, float]],
-        Field(description="Investor category -> minimum ownership, keyed by list_options(\"institutional_investor_types\") "
-                          "values, e.g. {\"Hedge Fund\": 5}."),
-    ] = None,
-    countries: Annotated[Optional[list[str]], Field(description="Country values from list_options(\"countries\").")] = None,
-    price_performance: Annotated[
-        Optional[dict[str, float]],
-        Field(description="Price-return criteria: window -> minimum return, e.g. {\"ytd\": 0.1}."),
-    ] = None,
-) -> TaskAccepted:
-    """Screen stocks by financial growth, sector, sub-industry, market cap, analyst ratings, institutional ownership, country, and price performance.
-
-    Discover valid filter values with the list tools named in each parameter's
-    description before guessing.
-
-    Rate-limited to 10/hour
-    per user server-side.
-
-    Asynchronous: returns a task id. Poll it with `get_task_status` until SUCCESS.
-    """
-    return _ok(await _send(
-        ctx, "POST", "/screen-stocks",
-        json={
-            "metrics": metrics or {},
-            "sectors": sectors,
-            "sub_sectors": sub_sectors,
-            "market_cap": market_cap,
-            "analyst_ratings": analyst_ratings,
-            "institutional_ownership": institutional_ownership,
-            "countries": countries,
-            "price_performance": price_performance,
-        },
-    ))
 
 @mcp.tool(annotations=ToolAnnotations(title="Optimize Portfolio (Fast)", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def optimize_portfolio_default(

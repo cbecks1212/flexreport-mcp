@@ -90,7 +90,7 @@ async def get_task_status(
     ctx: Context,
     task_id: Annotated[str, Field(description="The task_id an async tool returned.")],
 ) -> TaskStatusResult:
-    """Poll the status of an async job (generate_report_for_stock, generate_research_report, explore_data_catalogue, explore_data_coverage, draft_custom_dataset, screen_stocks, ...).
+    """Poll the status of an async job (generate_report_for_stock, generate_research_report, explore_data_catalogue, explore_data_coverage, draft_custom_dataset, ...).
 
     Returns {"task_id": ..., "status": ..., "result": ...}. `status` is one of
     PENDING, SUCCESS, FAILURE, RETRY. `result` is populated once status is SUCCESS.
@@ -172,9 +172,8 @@ async def list_options(
                                         to get_13f_position_changes, get_13f_cik_allocation
                                         or a custom report's `institutional_ownership`
     - "sectors"                      -> valid `sector` filter values
-    - "institutional_investor_types" -> investor CATEGORIES (not managers) — the keys
-                                        `screen_stocks(institutional_ownership=...)`
-                                        filters on, and the `manager_type` values for
+    - "institutional_investor_types" -> investor CATEGORIES (not managers) — the
+                                        `manager_type` values for
                                         "institutional_managers" and
                                         get_13f_ownership_by_manager_type
     - "countries"                    -> covered countries
