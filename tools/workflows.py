@@ -41,11 +41,22 @@ def _frontmatter(text: str) -> tuple[dict[str, str], str]:
 
 
 def _as_appendix(letter: str, text: str) -> str:
-    """Demote an appendix file one heading level under an `Appendix X:` heading."""
+    """Nest an appendix file under an `Appendix X:` heading: its `# ` title names
+    the appendix, and every heading in the body moves below it (level 3 or
+    deeper). Lines inside code fences are left alone."""
     first, _, rest = text.strip().partition("\n")
     title = first.lstrip("# ").strip() if first.startswith("# ") else f"Appendix {letter}"
     body = rest if first.startswith("# ") else text.strip()
-    return f"## Appendix {letter}: {title}\n" + body.replace("\n## ", "\n### ")
+    lines, fenced = [], False
+    for line in body.split("\n"):
+        if line.startswith("```"):
+            fenced = not fenced
+        elif not fenced and line.startswith("#"):
+            hashes = len(line) - len(line.lstrip("#"))
+            if line[hashes:hashes + 1] == " ":
+                line = "#" * max(hashes + 1, 3) + line[hashes:]
+        lines.append(line)
+    return f"## Appendix {letter}: {title}\n" + "\n".join(lines)
 
 
 def _load() -> dict[str, dict[str, str]]:

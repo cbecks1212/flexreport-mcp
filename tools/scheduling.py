@@ -70,13 +70,25 @@ async def schedule_task(
     from the prior results by following `params_instruction`, and runs up to
     `max_calls` calls (1-5, default 3). Use it when a step must follow the day's data,
     e.g. "one get_company_snapshot call per symbol the previous transform kept".
-    Allowlisted tools: get_company_snapshot, get_latest_report,
-    get_technical_indicator_data, detect_intraday_outlier_jumps, get_aftermarket_data,
-    predict_earnings_move, list_earnings_announcements, list_realtime_events,
-    get_stock_picks, get_strategy_performance_summary, get_strategy_track_record,
-    get_strategy_swaps, is_market_open, list_options, list_sub_industries; and,
-    EXPENSIVE (max_calls=1, counted in the 2-per-workflow cap): explore_data_catalogue,
-    generate_report_for_stock, generate_research_report, optimize_portfolio,
+    All calls are planned before the first one runs, and identical calls run once.
+    Allowlisted tools: stream_events (each call listens up to 55 s), situate,
+    list_realtime_events, get_company_snapshot, get_company_event_web,
+    get_event_ontology, get_latest_report; get_technical_indicator_data,
+    get_technical_snapshot, detect_intraday_outlier_jumps, get_aftermarket_data,
+    predict_earnings_move, is_market_open; list_earnings_announcements,
+    get_earnings_history, get_earnings_season_cohort, get_analyst_estimates,
+    get_analyst_rating_actions, get_analyst_rating_summary, get_insider_transactions,
+    get_insider_activity_summary; company_financials, company_s1, list_s1_sections,
+    trace_data_sources; get_transcript_analysis, get_transcript_guidance,
+    get_document_section; list_ir_documents, list_ir_documents_season,
+    get_ir_document_analysis, get_ir_document_content, get_ir_financial_tables;
+    get_13f_position_changes, get_13f_ownership_by_manager_type,
+    get_13f_cik_allocation; get_sector_price_performance,
+    get_sector_volume_performance, list_sub_industries; get_stock_picks,
+    get_strategy_performance_summary, get_strategy_track_record, get_strategy_swaps,
+    list_options; and, EXPENSIVE (max_calls=1, counted in the 2-per-workflow cap):
+    explore_data_catalogue, explore_data_coverage, generate_report_for_stock,
+    generate_research_report, screen_stocks, optimize_portfolio,
     optimize_portfolio_default.
 
     Allowlisted fetch endpoints (anything else is rejected with a 422 at save
