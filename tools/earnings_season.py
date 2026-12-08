@@ -10,7 +10,11 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from core import mcp, _send
-from schemas.earnings_season import EarningsSeasonCohortResult, IrDocumentsSeasonResult
+from schemas.earnings_season import (
+    EarningsSeasonCohortResult,
+    EarningsSeasonCohortSummaryResult,
+    IrDocumentsSeasonResult,
+)
 from tools.ir_documents import _rows
 
 # Matches the API: a ticker of 1-12 characters from A-Z, 0-9, "." and "-". Lowercase and
@@ -41,6 +45,7 @@ CountryFilter = Annotated[
           pattern=_COUNTRY_PATTERN),
 ]
 MarketCapFilter = Annotated[Optional[MarketCapType], Field(description="Only companies in this market-cap bucket.")]
+GroupByColumn = Literal["sector", "sp_index", "cohort", "marketcap_type", "country"]
 
 
 def _filters(symbol: Optional[str], sector: Optional[str], sp_index: Optional[bool], country: Optional[str],
@@ -61,15 +66,18 @@ def _filters(symbol: Optional[str], sector: Optional[str], sp_index: Optional[bo
     return body
 
 
-def _season_rows(resp: Any, path: str) -> list:
-    """The backend's list; 422 raised with a hint, 429 / 401 / other errors raised via _rows."""
+_FILTERS_HINT = ("check symbol (1-12 chars A-Z 0-9 . -), sector and marketcap_type (exact enum values), "
+                 "country (2-letter ISO code) and limit.")
+
+
+def _season_rows(resp: Any, path: str, hint: str = _FILTERS_HINT) -> list:
+    """The backend's list; 422 raised with `hint`, 429 / 401 / other errors raised via _rows."""
     if isinstance(resp, dict) and "HTTP 422" in str(resp.get("error", "")):
         detail = resp.get("detail")
         if detail not in (None, "") and not isinstance(detail, str):
             detail = json.dumps(detail, default=str)
         raise ToolError(
-            f"{path} rejected the filters (HTTP 422): check symbol (1-12 chars A-Z 0-9 . -), sector and "
-            "marketcap_type (exact enum values), country (2-letter ISO code) and limit."
+            f"{path} rejected the filters (HTTP 422): {hint}"
             + (f" Backend detail: {str(detail)[:1000]}" if detail not in (None, "") else "")
         )
     return _rows(resp, path)
@@ -122,6 +130,69 @@ async def get_earnings_season_cohort(
     )
     note = _empty_note("earnings results", body) if not rows else None
     return EarningsSeasonCohortResult(filters=body, count=len(rows), rows=rows, note=note)
+
+
+@mcp.tool(annotations=ToolAnnotations(title="Get Earnings Season Cohort Summary", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+async def get_earnings_season_cohort_summary(
+    ctx: Context,
+    group_by: Annotated[
+        list[GroupByColumn],
+        Field(description="Columns to group by, e.g. [\"sector\", \"sp_index\"] (the default) or "
+                          "[\"marketcap_type\"]. One row per combination.", min_length=1),
+    ] = ["sector", "sp_index"],
+    sector: SectorFilter = None,
+    sp_index: SpIndexFilter = None,
+    country: CountryFilter = None,
+    marketcap_type: MarketCapFilter = None,
+    min_companies: Annotated[
+        int,
+        Field(description="Drop groups with fewer companies than this (1-100, default 1).", ge=1, le=100),
+    ] = 1,
+) -> EarningsSeasonCohortSummaryResult:
+    """The current earnings season aggregated per group: how many companies beat, missed or came in line, and the median EPS growth, for each sector / S&P-membership / market-cap bucket / country. One small call covers the whole universe (S&P 500 and beyond) — "earnings breadth by sector", "are small caps beating as often as large caps". No arithmetic over raw rows needed.
+
+    group_by picks the group columns (default ["sector", "sp_index"]: one row per sector for
+    S&P 500 members and one for non-members). The filters are optional and ANDed, and
+    narrow the companies before grouping (e.g. group_by=["marketcap_type"],
+    sector="Technology", country="US"). Unset filters are left out of the request.
+    min_companies drops groups smaller than that.
+
+    Returns {"filters", "count", "rows", "note"}, one row per group. A row is the group_by
+    columns plus {company_count, beat_count, miss_count, in_line_count, beat_rate,
+    miss_rate, eps_yoy_count, median_eps_yoy_change, latest_report_date}.
+    - beat_rate, miss_rate and median_eps_yoy_change are FRACTIONS, NOT percents: 0.12 = 12%.
+      Multiply by 100 before showing them as a %.
+    - median_eps_yoy_change skips companies with no prior-year EPS; eps_yoy_count says how
+      many companies it covers (it can be well below company_count).
+    - cohort is "sp500", "beyond_sp500_us" (US, outside the S&P 500) or "other" (non-US).
+
+    FLOW: breadth here -> get_earnings_season_cohort(sector=..., ...) for the names behind a
+    group (beats, misses, EPS growth per symbol).
+
+    An empty result is a valid answer (nothing matches the filters), not an error: `note` is
+    set only then. A 422 means a parameter failed validation. A 401 means the sign-in expired
+    (your MCP client re-runs OAuth). A 429 means the 100 requests/minute per-user limit (or
+    the plan quota) was hit. Requires auth (your MCP client attaches the OAuth bearer
+    automatically); counts toward plan quota.
+    """
+    body: dict[str, Any] = {"group_by": list(dict.fromkeys(group_by))}
+    if sector is not None:
+        body["sector"] = sector
+    if sp_index is not None:  # False is a real filter (non-members), so test for None
+        body["sp_index"] = sp_index
+    if country is not None:
+        body["country"] = country.strip().upper()
+    if marketcap_type is not None:
+        body["marketcap_type"] = marketcap_type
+    body["min_companies"] = min_companies
+    rows = _season_rows(
+        await _send(ctx, "POST", "/earnings-season-cohort-summary", json=body),
+        "/earnings-season-cohort-summary",
+        "check group_by (sector, sp_index, cohort, marketcap_type, country), sector and marketcap_type "
+        "(exact enum values), country (2-letter ISO code) and min_companies (1-100).",
+    )
+    note = _empty_note("earnings-season groups", body) if not rows else None
+    return EarningsSeasonCohortSummaryResult(filters=body, count=len(rows), rows=rows, note=note)
 
 
 @mcp.tool(annotations=ToolAnnotations(title="List IR Documents This Season", readOnlyHint=True, destructiveHint=False, openWorldHint=False))

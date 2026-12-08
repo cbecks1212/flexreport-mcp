@@ -20,7 +20,7 @@ MACRO REGIME (13 pillars) -> SECTOR SCORECARD (11 sectors) -> TOP 1-3 SECTORS ->
 - **Read the field the row tells you to.** A `get_macro_signals` row's `transform_class` says which fields are its signal: `bp_delta_z` -> `chg_*_bp` + `zscore_2y`; `growth_yoy` -> `yoy_pct`; `level_z_pct` -> `zscore_2y` + `pctile_5y`; `pct_change_z` / `smoothed_pct` -> `chg_*` + `trend`.
 - **Never guess an identifier.** `list_macro_derived_signals` before passing `signal_key`; `fred_lookup` before passing `series_id`.
 - **Macro is a prior, not a verdict.** Appendix A says what a regime *tends* to favour. A sector earns Overweight only when price and earnings confirm it.
-- **Mind the units.** The sector-performance tools return percents (1.25 = +1.25%); `eps_yoy_change` in the earnings cohort is a fraction (0.12 = +12%).
+- **Mind the units.** The sector-performance tools return percents (1.25 = +1.25%); in the earnings tools `beat_rate`, `miss_rate`, `median_eps_yoy_change` and `eps_yoy_change` are fractions (0.12 = 12%): multiply by 100 before showing a %.
 - **Read the `*_pct` price fields.** `get_sector_price_performance` returns its values in the `*_pct` fields (`median_return_1m_pct`, `median_return_3m_pct`, `mcap_weighted_return_3m_pct`, ...). The same fields without `_pct` come back null; a null there is not missing data.
 
 ## 1. Macro regime
@@ -41,26 +41,31 @@ Score all 11 sectors (Basic Materials, Communication Services, Consumer Cyclical
 | Macro fit | Appendix A against the conditions from step 1 | + / 0 / -, with the condition behind it |
 | Price | `get_sector_price_performance()` | `median_return_1m_pct`, `_3m_pct`, `_6m_pct` vs `mcap_weighted_return_*_pct` (the fields without `_pct` are null). Leadership that shows in the median is broad; leadership only in the mcap-weighted figure is a few mega-caps |
 | Participation | `get_sector_volume_performance(limit=1)` | `one_month_pct`, `three_months_pct`: rising volume behind a move confirms it; a rally on falling volume is suspect |
-| Earnings breadth | `get_earnings_season_cohort`, **twice per sector**, every call in parallel: the S&P 500 leg `(sector=<S>, sp_index=true, limit=150)` and the beyond-S&P leg `(sector=<S>, sp_index=false, country="US", limit=500)` | per sector and per leg: n, beat %, median `eps_yoy_change`, plus the two legs combined (see below) |
+| Earnings breadth | `get_earnings_season_cohort_summary(group_by=["sector", "sp_index"], country="US")`, **one call** for all sectors | per sector and per leg: n (`company_count`), beat % (`beat_rate`), median EPS growth (`median_eps_yoy_change`), plus the combined figures (see below) |
 
-**Earnings breadth.** Reading only S&P 500 members misses the breadth beyond the index, so each sector takes two legs:
+**Earnings breadth.** Reading only S&P 500 members misses the breadth beyond the index, so each sector has two legs, and one call returns both for every sector:
 
-- **S&P leg:** `get_earnings_season_cohort(sector=<S>, sp_index=true, limit=150)`.
-- **Beyond leg:** `get_earnings_season_cohort(sector=<S>, sp_index=false, country="US", limit=500)`. `country="US"` keeps out foreign listings and ADR duplicates of names already counted.
+`get_earnings_season_cohort_summary(group_by=["sector", "sp_index"], country="US")`
 
-Make all the calls (2 per sector, 22 for all 11 sectors) in one parallel batch. For each sector:
+It returns 22 rows: for each of the 11 sectors, an S&P 500 leg (`sp_index = true`) and a beyond-S&P leg (`sp_index = false`). `country="US"` keeps out foreign listings and ADR duplicates of names already counted. Ignore any row with a null `sector`. For each sector:
 
-1. In each leg, drop rows that repeat another row's `date` and `eps_actual` (share classes and alternate listings of one company).
-2. For **each leg separately**, compute **n** (rows left), **beat %** (share of rows with `beat_flag = "beat"`) and **median EPS growth** (median `eps_yoy_change` x100, in percent).
-3. Compute the same three figures for the **two legs combined**: the deduped rows of both legs pooled, with the same dedupe rule applied across the pool. The combined figures are the ones the rating uses.
-4. **Truncation check.** The cohort comes back newest-first, so a leg that returns exactly its `limit` rows (150 for the S&P leg, 500 for the beyond leg) was truncated and holds only the latest reporters. Keep its figures, but say so in **Data gaps** for that sector ("Technology beyond-S&P leg hit limit=500; truncated to the latest reporters").
+1. **Per leg**, read **n** = `company_count`, **beat %** = `beat_rate` x100 and **median EPS growth** = `median_eps_yoy_change` x100 (both are fractions). The median covers only the `eps_yoy_count` companies with a prior-year EPS.
+2. **Combined:** **n** = the sum of the two legs' `company_count`; **beat %** = the sum of the two legs' `beat_count` / combined n. Do not average the two `beat_rate`s.
+3. **Median EPS growth for the rating:** medians cannot be combined, so use the **larger leg's** median: the beyond-S&P leg's when its n is larger, otherwise the S&P leg's. Show both legs' medians in the scorecard.
+4. If a sector has only one leg (the other returned no row), use that leg's figures and say so in **Data gaps**.
 
-**Never print cohort rows.** Only the per-leg and combined summaries (n, beat %, median EPS growth) go into the answer.
+The rating uses the combined beat % and the larger leg's median EPS growth.
+
+**Optional drill-down, only for a sector you carry into step 3 or rate Overweight:** `get_earnings_season_cohort_summary(group_by=["marketcap_type"], sector=<S>, country="US")` shows whether breadth holds across small, mid and large caps. Do not run it for every sector.
+
+`get_earnings_season_cohort` (one row per company) is for name-level work in step 3, not for breadth. **Never print cohort rows** in the scorecard; only the summary figures (n, beat %, median EPS growth) go into the answer.
+
+**Fallback, only if `get_earnings_season_cohort_summary` errors:** compute breadth by hand from `get_earnings_season_cohort`. For each sector, call it with `sp_index=true` and with `sp_index=false`, both with `country="US"` and `limit=1000`, batched by `marketcap_type` (one call per bucket: Micro-cap, Small-cap, Medium-cap, Large-cap, Mega-cap). Pace the calls to stay under 100 requests a minute. In each leg, drop rows that repeat another row's `date` and `eps_actual` (share classes and alternate listings), then compute n (rows left), beat % (share of rows with `beat_flag = "beat"`) and median EPS growth (median of the non-null `eps_yoy_change` x100), and combine the legs as above. A call that returns exactly 1000 rows was truncated to the latest reporters: keep its figures but name it in Data gaps. Say in **Data gaps** that earnings breadth was computed by hand from the per-company cohort because the summary tool failed.
 
 **Rate each sector.** Market evidence decides the rating; macro fit only adjusts it. Compare each sector with the **median sector** (the median of that column across the sectors scored):
 
 - **Price leader**: `median_return_3m_pct` **and** `mcap_weighted_return_3m_pct` both above the median sector. **Price laggard**: both below.
-- **Earnings leader**: combined beat % **and** combined median EPS growth both above the median sector. **Earnings laggard**: both below.
+- **Earnings leader**: combined beat % **and** the larger leg's median EPS growth both above the median sector. **Earnings laggard**: both below.
 
 Then:
 
@@ -78,7 +83,7 @@ Keep the **top 1-3 Overweight sectors** (or the sectors the user named) for step
 
 Fetch the stock-screener procedure with `get_workflow("stock-screener")` and run its ad-hoc **steps 1b to 4** inside the chosen sectors:
 
-1. **Base pool (1b):** `get_technical_snapshot(sectors=[<chosen>], <trend flags that fit the regime>, limit≤500)`, **intersected on symbol** with the `get_earnings_season_cohort(sector=...)` rows already fetched in step 2. A name in both pools beats one in either.
+1. **Base pool (1b):** `get_technical_snapshot(sectors=[<chosen>], <trend flags that fit the regime>, limit≤500)`, **intersected on symbol** with `get_earnings_season_cohort(sector=<chosen>, country="US", limit=1000)` (one row per company; reuse the rows if the step 2 fallback already fetched them). A name in both pools beats one in either.
 2. **Per-symbol criteria (1c-1e):** rank the pool and apply the screener's per-name checks down to a shortlist, keeping the funnel count at every step.
 3. **Triage (2):** cut to **at most 5 names**, using the screener's Appendix A.
 4. **Research (3):** one card per name with the screener's **Appendix B** brief (one subagent per symbol where your client has them). Add the sector's rating and the macro conditions behind it to each worker's `brief:` line. Keep the screener's per-name valuation check (price vs consensus forward EPS from `get_analyst_estimates`) and name it in each card: it is the only valuation in this workflow, since sector-level multiples are not yet available.
@@ -90,7 +95,7 @@ Start with the take, not with process.
 
 1. **One-line macro take** ("Late-cycle easing: curve steepening, credit calm, inflation still above target; favours Financials and Industrials").
 2. **Pillar table**: one row per pillar: regime, key number(s), `as_of`.
-3. **Sector scorecard**: one row per sector scored: macro fit (with its condition, and the prior marked confirmed / not confirmed), price (median vs mcap-weighted, 1m/3m/6m), participation, earnings breadth, rating. Show both legs in the earnings column, each as beat % / median EPS growth with its n, plus the combined figures the rating used (e.g. "S&P 100% / +29% (n 22); beyond 84% / +12% (n 61); combined 88% / +15%"), so the user can see whether earnings strength is narrow (S&P only) or broad. Mark the sectors carried into step 3.
+3. **Sector scorecard**: one row per sector scored: macro fit (with its condition, and the prior marked confirmed / not confirmed), price (median vs mcap-weighted, 1m/3m/6m), participation, earnings breadth, rating. Show both legs in the earnings column, each as beat % / median EPS growth with its n (e.g. "S&P 100% / +29% (n 68); beyond 90% / +29% (n 282)"), plus the combined beat % the rating used, so the user can see when earnings strength is confined to the S&P 500 (e.g. Consumer Defensive: S&P 93% beat, beyond 72%). Add the market-cap drill-down for a carried sector if you ran it. Mark the sectors carried into step 3.
 4. **Stock cards** in the stock-screener's card format, ranked, each naming its valuation check (price vs consensus forward EPS).
 5. **Funnel**: pillars read -> sectors scored -> sectors chosen -> pool -> shortlist -> researched, then **Screened out:** one line per dropped name and reason, and the filters you used so the user can rerun or tighten the screen.
-6. **Data gaps**: state that sector-level valuation multiples are not yet available, plus any other gap you hit (e.g. a pillar with no data, or an earnings leg that returned exactly its `limit` rows and was truncated: name the sector and the leg).
+6. **Data gaps**: state that sector-level valuation multiples are not yet available, plus any other gap you hit (e.g. a pillar with no data, a sector with only one earnings leg, or, if the fallback ran, that breadth was computed by hand and any cohort call that returned exactly its `limit` rows and was truncated: name the sector and the leg).
