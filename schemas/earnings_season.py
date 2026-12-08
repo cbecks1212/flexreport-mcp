@@ -40,6 +40,45 @@ class EarningsSeasonCohortResult(BaseModel):
     note: Optional[str] = Field(None, description="Set only when no rows came back: an empty result is a valid answer.")
 
 
+class EarningsSeasonCohortSummaryRow(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    # Group columns: only the ones named in group_by come back; the rest stay null.
+    sector: Optional[str] = None
+    sp_index: Optional[bool] = Field(None, description="True = S&P 500 members, false = non-members.")
+    cohort: Optional[str] = Field(None, description="sp500 | beyond_sp500_us | other.")
+    marketcap_type: Optional[str] = None
+    country: Optional[str] = Field(None, description="ISO-2 country code.")
+    company_count: Optional[int] = Field(None, description="Companies in the group with a result this season.")
+    beat_count: Optional[int] = None
+    miss_count: Optional[int] = None
+    in_line_count: Optional[int] = None
+    beat_rate: Optional[float] = Field(
+        None, description="beat_count / company_count as a FRACTION, not a percent: 0.85 = 85%."
+    )
+    miss_rate: Optional[float] = Field(
+        None, description="miss_count / company_count as a FRACTION, not a percent: 0.1 = 10%."
+    )
+    eps_yoy_count: Optional[int] = Field(
+        None, description="Companies with a prior-year EPS, i.e. the ones median_eps_yoy_change covers."
+    )
+    median_eps_yoy_change: Optional[float] = Field(
+        None,
+        description="Median EPS change vs the year-ago quarter as a FRACTION, not a percent: 0.12 = +12%. Skips "
+                    "companies with no prior-year EPS (see eps_yoy_count); null when none have one.",
+    )
+    latest_report_date: Optional[str] = Field(None, description="Most recent report date in the group.")
+
+
+class EarningsSeasonCohortSummaryResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    filters: dict[str, Any] = Field(description="The request body sent to the backend (unset filters omitted).")
+    count: int = Field(description="Rows returned, one per group.")
+    rows: list[EarningsSeasonCohortSummaryRow]
+    note: Optional[str] = Field(None, description="Set only when no rows came back: an empty result is a valid answer.")
+
+
 class IrSeasonDocumentRow(BaseModel):
     model_config = ConfigDict(extra="allow")
 
