@@ -71,3 +71,30 @@ class SectorVolumePerformanceResult(BaseModel):
     count: int = Field(description="Rows returned, one per (date, sector, marketcap_type).")
     rows: list[SectorVolumePerformanceRow]
     note: Optional[str] = Field(None, description="Set only when no rows came back: an empty result is a valid answer.")
+
+
+_QUARTILE = ("{q} of the ratio across the sector's companies (TTM). Multiples (priceTo*, evTo*) are plain "
+             "multiples (18.5 = 18.5x) over positive values only; yields are FRACTIONS (0.05 = 5%) and keep their sign.")
+
+
+class SectorValuationRow(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    sector: Optional[str] = None
+    ratio: Optional[str] = Field(None, description="The valuation ratio, e.g. priceToEarningsRatio, evToEBITDA, freeCashFlowYield.")
+    n_symbols: Optional[int] = Field(None, description="Companies in the sector with a value for this ratio.")
+    n_in_stats: Optional[int] = Field(None, description="Companies the quartiles cover (multiples: positive values only). "
+                                                       "Low vs n_symbols means many loss-makers.")
+    p25: Optional[float] = Field(None, description=_QUARTILE.format(q="25th percentile"))
+    median: Optional[float] = Field(None, description=_QUARTILE.format(q="Median"))
+    p75: Optional[float] = Field(None, description=_QUARTILE.format(q="75th percentile"))
+    as_of_date: Optional[str] = Field(None, description="Date the valuation is measured at.")
+
+
+class SectorValuationResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    filters: dict[str, Any] = Field(description="The request body sent to the backend (unset filters omitted).")
+    count: int = Field(description="Rows returned, one per (sector, ratio).")
+    rows: list[SectorValuationRow]
+    note: Optional[str] = Field(None, description="Set only when no rows came back: an empty result is a valid answer.")
