@@ -1,0 +1,158 @@
+"""Output schemas for tools/macro.py.
+
+Row fields are Optional because the SDK rejects any successful result that fails its
+schema. Unlisted backend keys pass through via extra="allow".
+"""
+
+from typing import Any, Optional, Union
+
+from pydantic import BaseModel, ConfigDict, Field
+
+_CHG = "Change in the level over {w}, in the series' own units."
+_CHG_BP = "Change over {w} in BASIS POINTS (25 = +0.25 percentage points)."
+_AS_OF = "Date of the observation behind the row (not today): quote it."
+_NOTE = "Set only when nothing came back: an empty result is a valid answer."
+
+
+class MacroSignalRow(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    series_id: Optional[str] = Field(None, description="FRED series ID, e.g. \"DGS10\".")
+    title: Optional[str] = None
+    pillar: Optional[str] = Field(None, description="The macro pillar the series belongs to.")
+    value_type: Optional[str] = None
+    transform_class: Optional[str] = Field(
+        None,
+        description="Which fields carry the signal: bp_delta_z -> chg_*_bp + zscore_2y; growth_yoy -> yoy_pct; "
+                    "level_z_pct -> zscore_2y + pctile_5y; pct_change_z / smoothed_pct -> chg_* + trend.",
+    )
+    units: Optional[str] = Field(None, description="Units of level and chg_*.")
+    native_freq: Optional[str] = Field(None, description="How often FRED publishes the series (daily, weekly, monthly, ...).")
+    is_live: Optional[bool] = None
+    days_stale: Optional[int] = Field(None, description="How many days old the reading is.")
+    as_of: Optional[str] = Field(None, description=_AS_OF)
+    level: Optional[float] = Field(None, description="The latest reading, in `units`.")
+    chg_1m: Optional[float] = Field(None, description=_CHG.format(w="1 month"))
+    chg_3m: Optional[float] = Field(None, description=_CHG.format(w="3 months"))
+    chg_6m: Optional[float] = Field(None, description=_CHG.format(w="6 months"))
+    chg_12m: Optional[float] = Field(None, description=_CHG.format(w="12 months"))
+    chg_1m_bp: Optional[float] = Field(None, description=_CHG_BP.format(w="1 month"))
+    chg_3m_bp: Optional[float] = Field(None, description=_CHG_BP.format(w="3 months"))
+    chg_12m_bp: Optional[float] = Field(None, description=_CHG_BP.format(w="12 months"))
+    yoy_pct: Optional[float] = Field(None, description="Year-over-year percent change.")
+    qoq_pct: Optional[float] = Field(None, description="Quarter-over-quarter percent change.")
+    zscore_2y: Optional[float] = Field(None, description="Z-score of the latest reading against the last 2 years.")
+    pctile_5y: Optional[float] = Field(None, description="Percentile rank of the latest reading within the last 5 years.")
+    trend: Optional[Any] = Field(None, description="Direction of the recent move, as the backend labels it.")
+
+
+class MacroSignalsResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    filters: dict[str, Any] = Field(description="The request body sent to the backend (unset filters omitted).")
+    count: int = Field(description="Rows returned, one per live series.")
+    rows: list[MacroSignalRow]
+    note: Optional[str] = Field(None, description=_NOTE)
+
+
+class MacroDerivedRow(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    signal_key: Optional[str] = Field(None, description="Key accepted by get_macro_derived(signal_key=[...]).")
+    label: Optional[str] = Field(None, description="Human-readable name of the signal.")
+    pillar: Optional[str] = None
+    as_of: Optional[str] = Field(None, description=_AS_OF)
+    value: Optional[float] = Field(None, description="The signal's latest value.")
+    chg_1m: Optional[float] = Field(None, description="Change in value over 1 month.")
+    chg_3m: Optional[float] = Field(None, description="Change in value over 3 months.")
+    zscore_2y: Optional[float] = Field(None, description="Z-score of the latest value against the last 2 years.")
+    regime: Optional[str] = Field(None, description="Human-readable label for the signal's current state.")
+    last_updated: Optional[str] = Field(None, description="When Flexreport last computed the signal.")
+
+
+class MacroDerivedResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    filters: dict[str, Any] = Field(description="The request body sent to the backend (unset filters omitted).")
+    count: int = Field(description="Rows returned, one per derived signal.")
+    rows: list[MacroDerivedRow]
+    note: Optional[str] = Field(None, description=_NOTE)
+
+
+class MacroDerivedLookupRow(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    signal_key: Optional[str] = Field(None, description="Key accepted by get_macro_derived(signal_key=[...]).")
+    label: Optional[str] = None
+    pillar: Optional[str] = None
+
+
+class MacroDerivedLookupResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    query: Optional[str] = Field(None, description="The search text sent (null = the full list).")
+    count: int
+    rows: list[MacroDerivedLookupRow]
+    note: Optional[str] = Field(None, description=_NOTE)
+
+
+class FredLookupRow(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    series_id: Optional[str] = Field(None, description="FRED series ID: the value get_macro_signals / get_fred_series_data take.")
+    title: Optional[str] = None
+    frequency: Optional[str] = None
+    units: Optional[str] = None
+    seasonal_adjustment: Optional[str] = None
+    popularity: Optional[float] = Field(None, description="FRED's popularity score (higher = more widely followed).")
+    observation_start: Optional[str] = None
+    observation_end: Optional[str] = None
+    pillar: Optional[str] = None
+    is_live: Optional[bool] = Field(None, description="Only live series appear in get_macro_signals.")
+
+
+class FredLookupResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    filters: dict[str, Any] = Field(description="The query parameters sent to the backend (unset ones omitted).")
+    count: int
+    rows: list[FredLookupRow]
+    note: Optional[str] = Field(None, description=_NOTE)
+
+
+class FredSeriesMetadata(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    series_id: Optional[str] = None
+    title: Optional[str] = None
+    frequency: Optional[str] = None
+    units: Optional[str] = None
+    seasonal_adjustment: Optional[str] = None
+    observation_start: Optional[str] = None
+    observation_end: Optional[str] = None
+    notes: Optional[str] = Field(None, description="FRED's notes on the series.")
+    rolling_window: Optional[Union[int, str]] = Field(
+        None, description="Window of each observation's rolling_average, set by the series frequency."
+    )
+    rolling_average: Optional[Any] = Field(None, description="The backend's description of the rolling average.")
+
+
+class FredObservation(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    series_id: Optional[str] = None
+    date: Optional[str] = None
+    value: Optional[float] = Field(None, description="The raw observation, in metadata.units.")
+    rolling_average: Optional[float] = Field(
+        None, description="Trailing mean over metadata.rolling_window, ending at this date."
+    )
+
+
+class FredSeriesDataResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    filters: dict[str, Any] = Field(description="The request body sent to the backend (unset dates omitted).")
+    metadata: Optional[FredSeriesMetadata] = Field(None, description="Null only when the range had no observations.")
+    count: int = Field(description="Observations returned.")
+    observations: list[FredObservation]
+    note: Optional[str] = Field(None, description="Set only when the range had no observations.")

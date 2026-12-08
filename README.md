@@ -107,7 +107,7 @@ Tools: `explore_data_catalogue` (transcripts, fundamentals, estimates), `trace_d
 
 ## Tools
 
-78 tools, grouped by the module that registers them. Clients see them in `tools/__init__.py` import order (situate first).
+83 tools, grouped by the module that registers them. Clients see them in `tools/__init__.py` import order (situate first).
 
 ### Situate & real-time events (`tools/realtime_events.py`)
 
@@ -122,7 +122,7 @@ Tools: `explore_data_catalogue` (transcripts, fundamentals, estimates), `trace_d
 
 | Tool | Backend endpoint | What it does |
 |---|---|---|
-| `get_workflow(name)` | none (served from `workflows/<name>/`) | Returns a tested **multistep procedure** that chains the other tools, as one markdown document: the steps, decision rules and output format, then lettered appendices (e.g. triage rules, a brief to hand each subagent). The server instructions route matching asks to it. Available: `stock-screener` (new opportunities from the live stream or an ad-hoc brief) and `earnings-tracker` (follow companies through an earnings cycle as a saved schedule Flexreport runs, or live). Static text: no backend call, no quota |
+| `get_workflow(name)` | none (served from `workflows/<name>/`) | Returns a tested **multistep procedure** that chains the other tools, as one markdown document: the steps, decision rules and output format, then lettered appendices (e.g. triage rules, a brief to hand each subagent). The server instructions route matching asks to it. Available: `stock-screener` (new opportunities from the live stream or an ad-hoc brief), `sector-screener` (top-down: macro regime → sector scorecard → stocks in the favoured sectors) and `earnings-tracker` (follow companies through an earnings cycle as a saved schedule Flexreport runs, or live). Static text: no backend call, no quota |
 
 Each workflow is also an **MCP prompt** of the same name (optional `request` argument), so clients that surface prompts can invoke it directly. To ship a new workflow, add `workflows/<name>/workflow.md` (frontmatter: `name`, `title`, `description`, `appendices`) plus its appendix files and redeploy; the tool's enum and description and the prompt list are built from the folders at startup, so clients need no install.
 
@@ -222,6 +222,18 @@ Every filter is optional and filters are ANDed; unset filters are left out of th
 
 Every filter is optional. `sectors` is a list of the 11 sector names and `marketcap_types` a list of Micro-cap / Small-cap / Medium-cap / Large-cap / Mega-cap; omitting a filter covers all values, and unset filters are left out of the request body. An empty list is a valid answer (`note` explains it), not an error. Both tools are synchronous and need auth (counts toward plan quota); 401, 422 and 429 come back as tool errors.
 
+### Macro (`tools/macro.py`)
+
+| Tool | Backend endpoint | What it does |
+|---|---|---|
+| `get_macro_signals(pillar, series_id, limit)` | `POST /fred-macro-signals` | **The latest reading per live FRED series** in the given pillars, most popular first: `{series_id, title, pillar, value_type, transform_class, units, native_freq, is_live, days_stale, as_of, level, chg_1m/3m/6m/12m, chg_1m/3m/12m_bp, yoy_pct, qoq_pct, zscore_2y, pctile_5y, trend}`. `transform_class` says which fields carry the signal (`bp_delta_z` → `chg_*_bp` + `zscore_2y`; `growth_yoy` → `yoy_pct`; `level_z_pct` → `zscore_2y` + `pctile_5y`; `pct_change_z` / `smoothed_pct` → `chg_*` + `trend`). `pillar` required; `limit` 1-250, default 100. Returns `{filters, count, rows, note}` |
+| `get_macro_derived(pillar, signal_key, limit)` | `POST /fred-macro-derived` | **Derived macro signals** with a human-readable `regime` label: `{signal_key, label, pillar, as_of, value, chg_1m, chg_3m, zscore_2y, regime, last_updated}`. `pillar` required; `limit` 1-100, default 50. Returns `{filters, count, rows, note}` |
+| `list_macro_derived_signals(query)` | `GET /fred-macro-derived-lookup` | The derived-signal catalogue, `{signal_key, label, pillar}`, for `get_macro_derived(signal_key=...)`. Public. Returns `{query, count, rows, note}` |
+| `fred_lookup(series_name, limit)` | `GET /fred-lookup` | Search FRED series by name: `{series_id, title, frequency, units, seasonal_adjustment, popularity, observation_start, observation_end, pillar, is_live}`. `limit` 1-250, default 50. Returns `{filters, count, rows, note}` |
+| `get_fred_series_data(series_id, start_date, end_date)` | `POST /fred-series-data` | One series' history: `metadata` (incl. `rolling_window`) plus `observations` `{series_id, date, value, rolling_average}`, where `rolling_average` is a trailing mean whose window follows the series frequency. A range with no observations returns an empty list with `note` set. Returns `{filters, metadata, count, observations, note}` |
+
+`pillar` is a list of commodities, credit_risk, equity, financial_conditions, fiscal, growth_activity, inflation, labor, money_liquidity, other, rates_curve, usd_fx, volatility_uncertainty. Every row's `as_of` is the date of the reading, not today. Look identifiers up before passing them: `list_macro_derived_signals` for `signal_key`, `fred_lookup` for `series_id`. All but the derived-signal lookup need auth (counts toward plan quota); 401, 404, 422 and 429 come back as tool errors. The `sector-screener` workflow chains these into a top-down screen.
+
 ### Earnings, estimates, analyst ratings & insiders (`tools/company_data_updates.py`)
 
 | Tool | Backend endpoint | What it does |
@@ -313,6 +325,7 @@ tools/
   market_data.py         technical indicators + multi-symbol snapshot, intraday outliers, after-hours bars, earnings calendar + move prediction, market status
   institutional_ownership.py  13F position changes, ownership by manager type, portfolio allocation
   sector_performance.py       sector price returns (median / market-cap-weighted), sector share volume by market-cap bucket
+  macro.py                    FRED macro signals and derived regimes by pillar, FRED series lookup and history
   company_data_updates.py     earnings history, analyst estimates, rating actions / summary, insider transactions / activity
   data_feeds.py          download_dataset (versioned daily feed files), user datasets (draft / save / list / delete)
   strategies.py          portfolio optimization, stock picks, strategy track records
