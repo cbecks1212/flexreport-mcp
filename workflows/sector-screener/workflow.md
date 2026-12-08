@@ -41,19 +41,26 @@ Score all 11 sectors (Basic Materials, Communication Services, Consumer Cyclical
 | Macro fit | Appendix A against the conditions from step 1 | + / 0 / -, with the condition behind it |
 | Price | `get_sector_price_performance()` | `median_return_1m_pct`, `_3m_pct`, `_6m_pct` vs `mcap_weighted_return_*_pct` (the fields without `_pct` are null). Leadership that shows in the median is broad; leadership only in the mcap-weighted figure is a few mega-caps |
 | Participation | `get_sector_volume_performance(limit=1)` | `one_month_pct`, `three_months_pct`: rising volume behind a move confirms it; a rally on falling volume is suspect |
-| Earnings breadth | `get_earnings_season_cohort(sector=<S>, sp_index=true, limit=150)`, **once per sector**, all in parallel | per sector: n, beat %, median `eps_yoy_change` (see below) |
+| Earnings breadth | `get_earnings_season_cohort`, **twice per sector**, every call in parallel: the S&P 500 leg `(sector=<S>, sp_index=true, limit=150)` and the beyond-S&P leg `(sector=<S>, sp_index=false, country="US", limit=500)` | per sector and per leg: n, beat %, median `eps_yoy_change`, plus the two legs combined (see below) |
 
-**Earnings breadth.** The cohort comes back newest-first, so a `limit` without `sp_index=true` only samples the latest reporters; always pass `sp_index=true, limit=150`. For each sector:
+**Earnings breadth.** Reading only S&P 500 members misses the breadth beyond the index, so each sector takes two legs:
 
-1. Drop rows that repeat another row's `date` and `eps_actual` (share classes and alternate listings of one company).
-2. Compute **n** (rows left), **beat %** (share of rows with `beat_flag = "beat"`) and **median EPS growth** (median `eps_yoy_change` x100, in percent).
+- **S&P leg:** `get_earnings_season_cohort(sector=<S>, sp_index=true, limit=150)`.
+- **Beyond leg:** `get_earnings_season_cohort(sector=<S>, sp_index=false, country="US", limit=500)`. `country="US"` keeps out foreign listings and ADR duplicates of names already counted.
 
-**Never print cohort rows.** Only the per-sector summary (n, beat %, median EPS growth) goes into the answer.
+Make all the calls (2 per sector, 22 for all 11 sectors) in one parallel batch. For each sector:
+
+1. In each leg, drop rows that repeat another row's `date` and `eps_actual` (share classes and alternate listings of one company).
+2. For **each leg separately**, compute **n** (rows left), **beat %** (share of rows with `beat_flag = "beat"`) and **median EPS growth** (median `eps_yoy_change` x100, in percent).
+3. Compute the same three figures for the **two legs combined**: the deduped rows of both legs pooled, with the same dedupe rule applied across the pool. The combined figures are the ones the rating uses.
+4. **Truncation check.** The cohort comes back newest-first, so a leg that returns exactly its `limit` rows (150 for the S&P leg, 500 for the beyond leg) was truncated and holds only the latest reporters. Keep its figures, but say so in **Data gaps** for that sector ("Technology beyond-S&P leg hit limit=500; truncated to the latest reporters").
+
+**Never print cohort rows.** Only the per-leg and combined summaries (n, beat %, median EPS growth) go into the answer.
 
 **Rate each sector.** Market evidence decides the rating; macro fit only adjusts it. Compare each sector with the **median sector** (the median of that column across the sectors scored):
 
 - **Price leader**: `median_return_3m_pct` **and** `mcap_weighted_return_3m_pct` both above the median sector. **Price laggard**: both below.
-- **Earnings leader**: beat % **and** median EPS growth both above the median sector. **Earnings laggard**: both below.
+- **Earnings leader**: combined beat % **and** combined median EPS growth both above the median sector. **Earnings laggard**: both below.
 
 Then:
 
@@ -83,7 +90,7 @@ Start with the take, not with process.
 
 1. **One-line macro take** ("Late-cycle easing: curve steepening, credit calm, inflation still above target; favours Financials and Industrials").
 2. **Pillar table**: one row per pillar: regime, key number(s), `as_of`.
-3. **Sector scorecard**: one row per sector scored: macro fit (with its condition, and the prior marked confirmed / not confirmed), price (median vs mcap-weighted, 1m/3m/6m), participation, earnings breadth (n, beat %, median EPS growth), rating. Mark the sectors carried into step 3.
+3. **Sector scorecard**: one row per sector scored: macro fit (with its condition, and the prior marked confirmed / not confirmed), price (median vs mcap-weighted, 1m/3m/6m), participation, earnings breadth, rating. Show both legs in the earnings column, each as beat % / median EPS growth with its n, plus the combined figures the rating used (e.g. "S&P 100% / +29% (n 22); beyond 84% / +12% (n 61); combined 88% / +15%"), so the user can see whether earnings strength is narrow (S&P only) or broad. Mark the sectors carried into step 3.
 4. **Stock cards** in the stock-screener's card format, ranked, each naming its valuation check (price vs consensus forward EPS).
 5. **Funnel**: pillars read -> sectors scored -> sectors chosen -> pool -> shortlist -> researched, then **Screened out:** one line per dropped name and reason, and the filters you used so the user can rerun or tighten the screen.
-6. **Data gaps**: state that sector-level valuation multiples are not yet available, plus any other gap you hit (e.g. a pillar with no data).
+6. **Data gaps**: state that sector-level valuation multiples are not yet available, plus any other gap you hit (e.g. a pillar with no data, or an earnings leg that returned exactly its `limit` rows and was truncated: name the sector and the leg).
