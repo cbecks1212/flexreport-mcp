@@ -1,8 +1,8 @@
-"""Sector performance tools: price returns and share volume rolled up by sector — how each of the 11
-sectors has moved, and whether trading activity in it is rising or falling."""
+"""Sector performance tools: price returns, share volume and valuation rolled up by sector — how each of
+the 11 sectors has moved, whether trading activity in it is rising or falling, and how richly it trades."""
 
 import json
-from typing import Annotated, Any, Optional
+from typing import Annotated, Any, Literal, Optional
 
 from mcp.server.fastmcp import Context
 from mcp.server.fastmcp.exceptions import ToolError
@@ -10,13 +10,23 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from core import mcp, _send
-from schemas.sector_performance import SectorPricePerformanceResult, SectorVolumePerformanceResult
-from tools.earnings_season import MarketCapType, Sector, SpIndexFilter
+from schemas.sector_performance import (
+    SectorPricePerformanceResult,
+    SectorValuationResult,
+    SectorVolumePerformanceResult,
+)
+from tools.earnings_season import _COUNTRY_PATTERN, MarketCapType, Sector, SpIndexFilter
 from tools.ir_documents import _rows
 
 SectorsFilter = Annotated[
     Optional[list[Sector]],
     Field(description="Only these sectors, e.g. [\"Technology\", \"Energy\"]. Omit for all 11."),
+]
+
+ValuationRatio = Literal[
+    "priceToEarningsRatio", "priceToBookRatio", "priceToSalesRatio", "priceToFreeCashFlowRatio",
+    "priceToOperatingCashFlowRatio", "evToEBITDA", "evToSales", "evToFreeCashFlow", "evToOperatingCashFlow",
+    "earningsYield", "freeCashFlowYield", "dividendYield",
 ]
 
 
@@ -134,3 +144,84 @@ async def get_sector_volume_performance(
     )
     note = _empty_note("sector volume rows", body) if not rows else None
     return SectorVolumePerformanceResult(filters=body, count=len(rows), rows=rows, note=note)
+
+
+def _valuation_body(
+    sectors: Optional[list[str]] = None,
+    sp_index: Optional[bool] = None,
+    marketcap_types: Optional[list[str]] = None,
+    countries: Optional[list[str]] = None,
+    ratios: Optional[list[str]] = None,
+) -> dict[str, Any]:
+    """The /sector-valuation request body: only the filters that were set, duplicates removed."""
+    body: dict[str, Any] = {}
+    if sectors:
+        body["sectors"] = list(dict.fromkeys(sectors))
+    if sp_index is not None:  # False is a real filter (outside the S&P 500), so test for None
+        body["sp_index"] = sp_index
+    if marketcap_types:
+        body["marketcap_types"] = list(dict.fromkeys(marketcap_types))
+    if countries:
+        body["countries"] = list(dict.fromkeys(c.strip().upper() for c in countries))
+    if ratios:
+        body["ratios"] = list(dict.fromkeys(ratios))
+    return body
+
+
+@mcp.tool(annotations=ToolAnnotations(title="Get Sector Valuation", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+async def get_sector_valuation(
+    ctx: Context,
+    sectors: SectorsFilter = None,
+    sp_index: SpIndexFilter = None,
+    marketcap_types: Annotated[
+        Optional[list[MarketCapType]],
+        Field(description="Only these market-cap buckets, e.g. [\"Large-cap\", \"Mega-cap\"]. Omit for all five."),
+    ] = None,
+    countries: Annotated[
+        Optional[list[Annotated[str, Field(pattern=_COUNTRY_PATTERN)]]],
+        Field(description="Only companies in these countries, as 2-letter ISO codes, e.g. [\"US\"]. Omit for all."),
+    ] = None,
+    ratios: Annotated[
+        Optional[list[ValuationRatio]],
+        Field(description="Only these ratios, e.g. [\"priceToEarningsRatio\", \"evToEBITDA\", \"freeCashFlowYield\"]. "
+                          "Omit for all 12."),
+    ] = None,
+) -> SectorValuationResult:
+    """Valuation by sector: the p25 / median / p75 of each valuation ratio across the sector's companies, one row per (sector, ratio). Use it for questions like "is Tech expensive?", "which sectors are cheap?" or "do S&P 500 Energy names trade at a premium to the rest?".
+
+    Every filter is optional; filters given together are ANDed. sp_index=true covers only
+    S&P 500 members, false only companies outside the S&P 500, and leaving it out covers
+    both. Unset filters are left out of the request. ratios defaults to all 12:
+    priceToEarningsRatio, priceToBookRatio, priceToSalesRatio, priceToFreeCashFlowRatio,
+    priceToOperatingCashFlowRatio, evToEBITDA, evToSales, evToFreeCashFlow,
+    evToOperatingCashFlow, earningsYield, freeCashFlowYield, dividendYield.
+
+    Returns {"filters", "count", "rows", "note"}. A row is {sector, ratio, n_symbols,
+    n_in_stats, p25, median, p75, as_of_date}.
+    - Values are trailing-twelve-month (TTM).
+    - Multiples (priceTo*, evTo*) are plain multiples: 18.5 = 18.5x. They are summarised
+      over companies with a POSITIVE value only, so loss-makers are left out.
+    - n_symbols counts every company with a value for the ratio; n_in_stats counts the ones
+      the quartiles cover. A low n_in_stats / n_symbols means many loss-makers: the multiple
+      describes only the profitable part of the sector.
+    - Yields (earningsYield, freeCashFlowYield, dividendYield) are FRACTIONS, NOT percents:
+      0.05 = 5%. Multiply by 100 before showing a %. They keep their sign (negative
+      yields are included).
+    - ETFs, funds and inactive names are excluded.
+
+    FLOW: pair with get_sector_price_performance (is a leader also expensive?).
+
+    An empty result is a valid answer, not an error: `note` is set only then. A 422 means a
+    filter failed validation. A 401 means the sign-in expired (your MCP client re-runs
+    OAuth). A 429 means the rate limit or the plan quota was hit. Requires auth (your MCP
+    client attaches the OAuth bearer automatically); counts toward plan quota.
+    """
+    body = _valuation_body(sectors, sp_index, marketcap_types, countries, ratios)
+    rows = _sector_rows(
+        await _send(ctx, "POST", "/sector-valuation", json=body),
+        "/sector-valuation",
+        "check sectors, marketcap_types and ratios (exact enum values), countries (2-letter ISO codes) "
+        "and sp_index (a boolean).",
+    )
+    note = _empty_note("sector valuation rows", body) if not rows else None
+    return SectorValuationResult(filters=body, count=len(rows), rows=rows, note=note)

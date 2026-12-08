@@ -220,8 +220,9 @@ Every filter is optional and filters are ANDed; unset filters are left out of th
 |---|---|---|
 | `get_sector_price_performance(sectors, sp_index)` | `POST /sector-price-performance` | **Price returns by sector**, one row per sector: `{sector, universe, as_of, n_symbols, median_return_*, mcap_weighted_return_*}` for `1d`, `1w`, `1m`, `3m`, `6m`, `12m`, `ytd`. Returns are in **percent** (1.25 = +1.25%), unlike the fractions in the earnings tools. `sp_index` true = S&P 500 members, false = companies outside the S&P 500, omitted = all. Returns `{filters, count, rows, note}` |
 | `get_sector_volume_performance(sectors, marketcap_types, limit)` | `POST /sector-volume-performance` | **Share volume by sector and market-cap bucket** for US listings, one row per `(date, sector, marketcap_type)`: `one_week`, `one_month`, `three_months`, `six_months`, `one_year`, plus `*_pct`, the **percent** change against the window just before it of the same length. `limit` 1-252, default 1, counts the most recent **dates**, not rows. Returns `{filters, count, rows, note}` |
+| `get_sector_valuation(sectors, sp_index, marketcap_types, countries, ratios)` | `POST /sector-valuation` | **Trailing-twelve-month valuation by sector**, one row per `(sector, ratio)`: `{sector, ratio, n_symbols, n_in_stats, p25, median, p75, as_of_date}`. `ratios` defaults to all 12 (`priceToEarningsRatio`, `priceToBookRatio`, `priceToSalesRatio`, `priceToFreeCashFlowRatio`, `priceToOperatingCashFlowRatio`, `evToEBITDA`, `evToSales`, `evToFreeCashFlow`, `evToOperatingCashFlow`, `earningsYield`, `freeCashFlowYield`, `dividendYield`). Multiples (`priceTo*`, `evTo*`) are plain **x** (18.5 = 18.5x) over positive values only, so loss-makers drop out (`n_in_stats` vs `n_symbols` shows how many); yields are **fractions** (0.05 = 5%) and keep their sign. ETFs, funds and inactive names are excluded. `countries` is a list of 2-letter ISO codes. Returns `{filters, count, rows, note}` |
 
-Every filter is optional. `sectors` is a list of the 11 sector names and `marketcap_types` a list of Micro-cap / Small-cap / Medium-cap / Large-cap / Mega-cap; omitting a filter covers all values, and unset filters are left out of the request body. An empty list is a valid answer (`note` explains it), not an error. Both tools are synchronous and need auth (counts toward plan quota); 401, 422 and 429 come back as tool errors.
+Every filter is optional. `sectors` is a list of the 11 sector names and `marketcap_types` a list of Micro-cap / Small-cap / Medium-cap / Large-cap / Mega-cap; omitting a filter covers all values, and unset filters are left out of the request body. An empty list is a valid answer (`note` explains it), not an error. All three tools are synchronous and need auth (counts toward plan quota); 401, 422 and 429 come back as tool errors.
 
 ### Macro (`tools/macro.py`)
 
@@ -325,7 +326,7 @@ tools/
   utility.py             get_task_status, list_options, list_sub_industries, onboard_symbol, billing
   market_data.py         technical indicators + multi-symbol snapshot, intraday outliers, after-hours bars, earnings calendar + move prediction, market status
   institutional_ownership.py  13F position changes, ownership by manager type, portfolio allocation
-  sector_performance.py       sector price returns (median / market-cap-weighted), sector share volume by market-cap bucket
+  sector_performance.py       sector price returns (median / market-cap-weighted), sector share volume by market-cap bucket, sector TTM valuation quartiles
   macro.py                    FRED macro signals and derived regimes by pillar, FRED series lookup and history
   company_data_updates.py     earnings history, analyst estimates, rating actions / summary, insider transactions / activity
   data_feeds.py          download_dataset (versioned daily feed files), user datasets (draft / save / list / delete)
