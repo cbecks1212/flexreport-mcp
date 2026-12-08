@@ -21,6 +21,7 @@ MACRO REGIME (13 pillars) -> SECTOR SCORECARD (11 sectors) -> TOP 1-3 SECTORS ->
 - **Never guess an identifier.** `list_macro_derived_signals` before passing `signal_key`; `fred_lookup` before passing `series_id`.
 - **Macro is a prior, not a verdict.** Appendix A says what a regime *tends* to favour. A sector earns Overweight only when price and earnings confirm it.
 - **Mind the units.** The sector-performance tools return percents (1.25 = +1.25%); `eps_yoy_change` in the earnings cohort is a fraction (0.12 = +12%).
+- **Read the `*_pct` price fields.** `get_sector_price_performance` returns its values in the `*_pct` fields (`median_return_1m_pct`, `median_return_3m_pct`, `mcap_weighted_return_3m_pct`, ...). The same fields without `_pct` come back null; a null there is not missing data.
 
 ## 1. Macro regime
 
@@ -38,17 +39,33 @@ Score all 11 sectors (Basic Materials, Communication Services, Consumer Cyclical
 | Column | Source | Read |
 |---|---|---|
 | Macro fit | Appendix A against the conditions from step 1 | + / 0 / -, with the condition behind it |
-| Price | `get_sector_price_performance()` | `median_return_1m`, `_3m`, `_6m` vs `mcap_weighted_return_*`. Leadership that shows in the median is broad; leadership only in the mcap-weighted figure is a few mega-caps |
+| Price | `get_sector_price_performance()` | `median_return_1m_pct`, `_3m_pct`, `_6m_pct` vs `mcap_weighted_return_*_pct` (the fields without `_pct` are null). Leadership that shows in the median is broad; leadership only in the mcap-weighted figure is a few mega-caps |
 | Participation | `get_sector_volume_performance(limit=1)` | `one_month_pct`, `three_months_pct`: rising volume behind a move confirms it; a rally on falling volume is suspect |
-| Earnings breadth | `get_earnings_season_cohort(sector=<S>, limit=1000)`, one call per sector in parallel | share of `beat_flag = "beat"` vs `"miss"`, and the median `eps_yoy_change` |
+| Earnings breadth | `get_earnings_season_cohort(sector=<S>, sp_index=true, limit=150)`, **once per sector**, all in parallel | per sector: n, beat %, median `eps_yoy_change` (see below) |
 
-Rate each sector:
+**Earnings breadth.** The cohort comes back newest-first, so a `limit` without `sp_index=true` only samples the latest reporters; always pass `sp_index=true, limit=150`. For each sector:
 
-- **Overweight**: macro fit + and at least two of price, participation and earnings breadth confirm it. Or macro fit 0 with all three strong.
-- **Neutral**: mixed evidence, or macro fit + that the market has not confirmed yet (say what would confirm it).
-- **Underweight**: macro fit - and price or earnings breadth agreeing, or all three market columns weak.
+1. Drop rows that repeat another row's `date` and `eps_actual` (share classes and alternate listings of one company).
+2. Compute **n** (rows left), **beat %** (share of rows with `beat_flag = "beat"`) and **median EPS growth** (median `eps_yoy_change` x100, in percent).
 
-Keep the **top 1-3 Overweight sectors** (or the sectors the user named) for step 3. If nothing reaches Overweight, keep the strongest Neutral one and say so.
+**Never print cohort rows.** Only the per-sector summary (n, beat %, median EPS growth) goes into the answer.
+
+**Rate each sector.** Market evidence decides the rating; macro fit only adjusts it. Compare each sector with the **median sector** (the median of that column across the sectors scored):
+
+- **Price leader**: `median_return_3m_pct` **and** `mcap_weighted_return_3m_pct` both above the median sector. **Price laggard**: both below.
+- **Earnings leader**: beat % **and** median EPS growth both above the median sector. **Earnings laggard**: both below.
+
+Then:
+
+- **Overweight**: price leader **and** earnings leader, with macro fit not -.
+- **Underweight**: price laggard **and** earnings laggard; or price laggard with macro fit -.
+- **Neutral**: everything else.
+
+A - macro fit can never mark a price leader Underweight. Participation does not change the rating; use it to qualify the price read in the scorecard.
+
+In the scorecard, mark each macro prior (+ or -) **confirmed** or **not confirmed** by the market columns: a + is confirmed when the sector is a price leader and an earnings leader, a - when it is a price laggard and an earnings laggard. A 0 fit has no prior to confirm.
+
+Keep the **top 1-3 Overweight sectors** (or the sectors the user named) for step 3. If no sector is Overweight, carry forward the **Neutral sector with the best macro fit among the price leaders or earnings leaders**, and say so.
 
 ## 3. Stocks inside the chosen sectors
 
@@ -57,7 +74,7 @@ Fetch the stock-screener procedure with `get_workflow("stock-screener")` and run
 1. **Base pool (1b):** `get_technical_snapshot(sectors=[<chosen>], <trend flags that fit the regime>, limit≤500)`, **intersected on symbol** with the `get_earnings_season_cohort(sector=...)` rows already fetched in step 2. A name in both pools beats one in either.
 2. **Per-symbol criteria (1c-1e):** rank the pool and apply the screener's per-name checks down to a shortlist, keeping the funnel count at every step.
 3. **Triage (2):** cut to **at most 5 names**, using the screener's Appendix A.
-4. **Research (3):** one card per name with the screener's **Appendix B** brief (one subagent per symbol where your client has them). Add the sector's rating and the macro conditions behind it to each worker's `brief:` line.
+4. **Research (3):** one card per name with the screener's **Appendix B** brief (one subagent per symbol where your client has them). Add the sector's rating and the macro conditions behind it to each worker's `brief:` line. Keep the screener's per-name valuation check (price vs consensus forward EPS from `get_analyst_estimates`) and name it in each card: it is the only valuation in this workflow, since sector-level multiples are not yet available.
 5. **Rank (4):** Pursue / Watch / Pass, by the screener's rules.
 
 ## Output
@@ -66,6 +83,7 @@ Start with the take, not with process.
 
 1. **One-line macro take** ("Late-cycle easing: curve steepening, credit calm, inflation still above target; favours Financials and Industrials").
 2. **Pillar table**: one row per pillar: regime, key number(s), `as_of`.
-3. **Sector scorecard**: one row per sector scored: macro fit (with its condition), price (median vs mcap-weighted, 1m/3m/6m), participation, earnings breadth, rating. Mark the sectors carried into step 3.
-4. **Stock cards** in the stock-screener's card format, ranked.
+3. **Sector scorecard**: one row per sector scored: macro fit (with its condition, and the prior marked confirmed / not confirmed), price (median vs mcap-weighted, 1m/3m/6m), participation, earnings breadth (n, beat %, median EPS growth), rating. Mark the sectors carried into step 3.
+4. **Stock cards** in the stock-screener's card format, ranked, each naming its valuation check (price vs consensus forward EPS).
 5. **Funnel**: pillars read -> sectors scored -> sectors chosen -> pool -> shortlist -> researched, then **Screened out:** one line per dropped name and reason, and the filters you used so the user can rerun or tighten the screen.
+6. **Data gaps**: state that sector-level valuation multiples are not yet available, plus any other gap you hit (e.g. a pillar with no data).
