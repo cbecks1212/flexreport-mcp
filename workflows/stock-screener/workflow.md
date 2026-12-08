@@ -67,6 +67,7 @@ Check enum values before using them (`list_options("sectors" | "market_cap" | "c
 **e. If the pool comes back empty,** relax ONE criterion (the least central to the brief) and say which. If it comes back huge, tighten the cap bucket or add a trend flag before shortlisting.
 
 Optional context for any screen: `get_sector_price_performance` (is the sector leading or lagging?) and `list_earnings_announcements(sector, market_cap, start_date, end_date)` (who has a print coming that will settle the idea?).
+Top-down briefs ("which sectors should I overweight?", "what does the macro backdrop favour?") start with `get_workflow("sector-screener")`, which picks the sectors from the macro regime and then runs steps 1b-4 here inside them.
 
 ## 2. Triage (no per-symbol calls yet)
 
