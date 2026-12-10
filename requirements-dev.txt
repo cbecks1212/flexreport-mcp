@@ -1,0 +1,3 @@
+# Test-only dependencies, installed in the Dockerfile's `test` stage (never in the
+# runtime image). Runtime deps come from requirements.txt.
+pytest>=9.2.0,<10

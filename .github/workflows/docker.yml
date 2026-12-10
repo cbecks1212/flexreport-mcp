@@ -1,8 +1,9 @@
 name: MCP Docker Pipeline
 
-# Every push to master builds and smoke-tests the image, pushes it tagged with the commit,
-# then points :latest at it and redeploys the ECS service.
-# Pull requests into master only build and smoke-test: no AWS access, no deploy.
+# Every push to master builds the image, runs the test suite (tests/) inside it, pushes
+# it tagged with the commit, then points :latest at it and redeploys the ECS service.
+# Pull requests into master only build and test: no AWS access, no deploy.
+# A failing test stops the job before anything is pushed.
 # AWS steps run only on master. The AWS role trusts only master too, so a manual run
 # on any other branch (e.g. the feature agent's feature/* branches) can never deploy.
 on:
@@ -39,19 +40,23 @@ jobs:
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v4
 
-      - name: Build image locally
+      # The Dockerfile's `test` stage is the runtime image plus pytest and tests/, so the
+      # suite runs against the exact dependencies that ship. mode=max caches the runtime
+      # layers too, so the push step below reuses them instead of rebuilding.
+      - name: Build test image
         uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64
+          target: test
           load: true
           tags: flexreport-mcp:test
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # tests/ is gitignored, so the check is that the server and every tool module import cleanly.
-      - name: Smoke-test the image
-        run: docker run --rm --network none flexreport-mcp:test python -c "import server"
+      # Offline on purpose: a test must never reach the production API.
+      - name: Run tests inside the image
+        run: docker run --rm --network none flexreport-mcp:test python -m pytest tests
 
       - name: Configure AWS credentials
         if: github.ref == 'refs/heads/master'
@@ -72,6 +77,7 @@ jobs:
         with:
           context: .
           platforms: linux/amd64
+          target: runtime
           push: true
           provenance: false
           tags: ${{ env.IMAGE }}:${{ github.sha }}
