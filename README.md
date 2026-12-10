@@ -339,6 +339,7 @@ tools/
   strategies.py          portfolio optimization, stock picks, strategy track records
   scheduling.py          schedule / list / delete scheduled tasks
   feature_requests.py    submit_feature_request (user enhancement requests)
+tests/               offline pytest suite (see Tests); run in the Dockerfile's test stage
 ```
 
 Each module does `from core import mcp, _send` and registers with `@mcp.tool(...)`;
@@ -427,6 +428,25 @@ npx @modelcontextprotocol/inspector
 #   get_task_status(task_id)                  -> eventually SUCCESS
 # Negative: connect with no/invalid token     -> 401 + WWW-Authenticate challenge
 ```
+
+## Tests
+
+`tests/` runs offline: backend calls are faked with `httpx.MockTransport`, and CI runs
+the suite with `--network none`. It checks that every tool module imports and registers,
+that tool names are unique and annotated, that the server instructions and workflow
+documents name only tools and workflows that exist, the `_send` / `_ok` plumbing, and
+the OAuth gate on `/mcp`.
+
+```bash
+docker build --target test -t flexreport-mcp:test .
+docker run --rm --network none flexreport-mcp:test
+```
+
+Or locally: `pip install -r requirements.txt -r requirements-dev.txt && python -m pytest`.
+
+The Dockerfile's `test` stage is the runtime image plus pytest and `tests/`; it is never
+pushed. CI (`.github/workflows/docker.yml`) runs it on every pull request and push to
+master, and a failure stops the job before the image is pushed or deployed.
 
 ## Deploy
 
