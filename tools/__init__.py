@@ -25,6 +25,7 @@ from tools import (  # noqa: F401  (imported for their registration side effects
     data_feeds,
     strategies,
     scheduling,
+    feature_requests,
 )
 
 __all__ = [
@@ -44,4 +45,5 @@ __all__ = [
     "data_feeds",
     "strategies",
     "scheduling",
+    "feature_requests",
 ]
