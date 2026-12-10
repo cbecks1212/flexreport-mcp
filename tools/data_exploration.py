@@ -28,7 +28,9 @@ from schemas.data_exploration import (
 
 
 FinancialType = Literal["edgar_quarterly_financials", "edgar_annual_financials", "edgar_10q_financials",
-                        "edgar_10k_financials", "edgar_eight_k", "edgar_financials_yoy_change_m"]
+                        "edgar_10k_financials", "edgar_eight_k", "edgar_financials_yoy_change_m",
+                        "ratios_ttm_latest_v", "ratios_ttm"]
+_RATIO_TABLES = ("ratios_ttm_latest_v", "ratios_ttm")
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Company Financial Statements", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
@@ -41,26 +43,33 @@ async def company_financials(
                           "edgar_quarterly_financials / edgar_annual_financials. As filed (XBRL facts with accession "
                           "and filing_url): edgar_10q_financials / edgar_10k_financials — pass line_items. "
                           "edgar_eight_k: financial tables from 8-Ks. edgar_financials_yoy_change_m: year-over-year "
-                          "change per line item."),
+                          "change per line item. Ratios: ratios_ttm_latest_v = the latest trailing-twelve-month "
+                          "ratios and key metrics, one row per ratio, with peer_avg and industry_avg; ratios_ttm = "
+                          "the daily history of the same values — pass line_items for both."),
     ] = "edgar_quarterly_financials",
     limit: Annotated[
         int,
         Field(description="Most recent periods to return (1-12, default 5). 5 quarters include the same quarter "
-                          "last year; lower it only when the year-ago comparison is not wanted.", ge=1, le=12),
+                          "last year; lower it only when the year-ago comparison is not wanted. For ratios_ttm it "
+                          "counts daily snapshots; for ratios_ttm_latest_v it is ignored and every ratio comes back.",
+              ge=1, le=12),
     ] = 5,
     line_items: Annotated[
         Optional[list[str]],
         Field(description="Only these line items (max 50). Standardized camelCase names for the standardized and "
                           "growth tables, e.g. [\"revenue\", \"operatingIncome\", \"netIncome\", \"epsDiluted\", "
                           "\"operatingCashFlow\", \"freeCashFlow\"]; XBRL concepts for the as-filed tables, e.g. "
-                          "[\"us-gaap_Revenues\"]. Not allowed for edgar_eight_k.", max_length=50),
+                          "[\"us-gaap_Revenues\"]; ratio names for ratios_ttm_latest_v / ratios_ttm, e.g. "
+                          "[\"priceToEarningsRatio\", \"evToEBITDA\", \"freeCashFlowYield\", \"grossProfitMargin\"] — "
+                          "pass them for both, a symbol has about 99 ratios. Not allowed for edgar_eight_k.",
+              max_length=50),
     ] = None,
 ) -> CompanyFinancialsResult:
-    """A company's EDGAR financial statements, read directly — the targeted tool for "what did X report", revenue / EPS / margins / cash flow by quarter or year, and the tables a financials_release refreshes.
+    """A company's EDGAR financial statements, read directly — the targeted tool for "what did X report", revenue / EPS / margins / cash flow by quarter or year, and the tables a financials_release refreshes — plus its TTM ratios and key metrics (P/E, EV/EBITDA, FCF yield, margins) vs peers and industry.
 
     ===> Prefer this over explore_data_catalogue for one company's reported statements:
     it is synchronous, takes seconds, and returns the rows directly. In a `situate`
-    result the relation cards of these six tables list it in `read_by`: when one of them
+    result the relation cards of the six EDGAR tables list it in `read_by`: when one of them
     refreshed for the event (a same_chain_run edge to it in the web), call this with
     financial_type=<that table>.
 
@@ -72,6 +81,19 @@ async def company_financials(
                                             accession and filing_url
       edgar_eight_k                         financial tables extracted from 8-Ks
       edgar_financials_yoy_change_m         year-over-year change per line item
+      ratios_ttm_latest_v                   latest trailing-twelve-month (TTM) ratios and
+                                            key metrics, one row per ratio, with the
+                                            peer_avg and industry_avg; `limit` is ignored
+      ratios_ttm                            the daily history of the same values; `limit`
+                                            counts daily snapshots
+
+    RATIO TABLES (ratios_ttm_latest_v / ratios_ttm): rows are {symbol, ratio, value,
+    as_of_date, last_updated}, plus peer_avg and industry_avg on ratios_ttm_latest_v.
+    Pass line_items with ratio names, e.g. ["priceToEarningsRatio", "evToEBITDA",
+    "freeCashFlowYield", "grossProfitMargin"]: a symbol has about 99 ratios. These are
+    computed TTM values, not read from a filing, so trace_data_sources does not cite
+    them. Unlike the EDGAR tables they also cover non-SEC filers.
+    FLOW: compare a company's ratios with its sector via get_sector_valuation.
 
     PASS line_items. The standardized tables hold dozens of line items per period, the
     as-filed tables hundreds of facts: an unfiltered edgar_10q_financials pull cost
@@ -94,7 +116,8 @@ async def company_financials(
     returns the 10-Q / 10-K and its sec.gov link. For the YoY view the keys are symbol,
     line_item and current_period.
 
-    US SEC filers only (the EDGAR side); a non-filer has no rows here — situate's
+    The EDGAR tables are US SEC filers only (the EDGAR side); a non-filer has no rows there
+    (the ratio tables still cover it) — situate's
     `source_routing` says which side a company is on. A 404 means the symbol is not
     covered (onboard_symbol), a 422 a bad argument. Requires auth (your MCP client
     attaches the OAuth bearer automatically).
@@ -118,7 +141,12 @@ async def company_financials(
             except ValueError:
                 pass
     note = None
-    if not rows:
+    if not rows and financial_type in _RATIO_TABLES:
+        # The ratio tables also cover non-SEC filers, so the EDGAR note below would mislead.
+        note = (f"No rows for {body['symbol']} in {financial_type}"
+                + (". Check the line_items ratio names (e.g. priceToEarningsRatio, evToEBITDA)" if items else "")
+                + ". The ratios may not be computed for this symbol yet.")
+    elif not rows:
         # Seen 2026-11-02: RYAAY (a foreign filer) came back as a bare count 0. The endpoint
         # cannot say which reason applies, so name both and where to check.
         note = (f"No rows for {body['symbol']} in {financial_type}"
