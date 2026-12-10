@@ -290,6 +290,12 @@ Until these endpoints, the same rows were reachable only through `explore_data_c
 | `upgrade_plan()` | `GET /payment/upgrade-link` | Checkout link to upgrade or change the user's plan (e.g. after hitting a quota); payment completes in the browser |
 | `manage_billing()` | `GET /payment/portal-link` | Stripe billing-portal link — invoices, card, cancellation |
 
+### Feature requests (`tools/feature_requests.py`)
+
+| Tool | Backend endpoint | What it does |
+|---|---|---|
+| `submit_feature_request(request)` | `POST /feature-requests` | Forward the user's own enhancement request (20-4000 chars, body `{"request": ...}`) for review; returns `{task_id, status: "STARTED"}`. The outcome is emailed; accepted requests appear as `FR-U-<first 8 chars of task_id>` at https://flexreportfinance.com/agent-activity (authed, 5/hour) |
+
 For a single named company, start with `situate(symbols=[symbol])` and pair it with `get_company_snapshot`. The snapshot is the **what** (where the company stands now: thesis, fundamentals, technicals, ownership, grades); situate's event web is the **why** (the episode behind it: earnings print → 8-K → transcript update → IR publication → analyst reaction, in order), plus the cards and the follow-up tools for each node. A snapshot on its own is a verdict with no evidence; the web is the evidence.
 
 Typical agent loop: default to `explore_data_catalogue(query)` for open-ended/exploratory questions (fast, interactive charts/tables). Escalate only on a crystal-clear intent — `get_latest_report(symbols)` for the existing report on a named ticker, `get_workflow("stock-screener")` to screen for new opportunities, or `generate_research_report(query)` for an explicit deep dive (~10-12 min, async — **poll** with `get_task_status`).
@@ -332,6 +338,7 @@ tools/
   data_feeds.py          download_dataset (versioned daily feed files), user datasets (draft / save / list / delete)
   strategies.py          portfolio optimization, stock picks, strategy track records
   scheduling.py          schedule / list / delete scheduled tasks
+  feature_requests.py    submit_feature_request (user enhancement requests, reviewed and emailed)
 ```
 
 Each module does `from core import mcp, _send` and registers with `@mcp.tool(...)`;
