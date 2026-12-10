@@ -82,7 +82,9 @@ class CompanyFinancialsResult(BaseModel):
     rows: list[dict[str, Any]] = Field(
         description="Newest period first. Standardized rows: date, fiscal_year, period, reported_currency, filing_date, "
                     "accepted_date, symbol, statement, line_item, value, mapping (accession, XBRL inputs, formula), "
-                    "last_updated. As-filed rows carry concept, accession and filing_url."
+                    "last_updated. As-filed rows carry concept, accession and filing_url. Ratio rows "
+                    "(ratios_ttm_latest_v, ratios_ttm): symbol, ratio, value, as_of_date, last_updated, plus peer_avg "
+                    "and industry_avg on ratios_ttm_latest_v."
     )
     note: Optional[str] = Field(None, description="Set only when no rows came back: what an empty result can mean.")
 

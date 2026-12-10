@@ -28,7 +28,8 @@ from schemas.data_exploration import (
 
 
 FinancialType = Literal["edgar_quarterly_financials", "edgar_annual_financials", "edgar_10q_financials",
-                        "edgar_10k_financials", "edgar_eight_k", "edgar_financials_yoy_change_m"]
+                        "edgar_10k_financials", "edgar_eight_k", "edgar_financials_yoy_change_m",
+                        "ratios_ttm_latest_v", "ratios_ttm"]
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Company Financial Statements", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
@@ -41,19 +42,26 @@ async def company_financials(
                           "edgar_quarterly_financials / edgar_annual_financials. As filed (XBRL facts with accession "
                           "and filing_url): edgar_10q_financials / edgar_10k_financials — pass line_items. "
                           "edgar_eight_k: financial tables from 8-Ks. edgar_financials_yoy_change_m: year-over-year "
-                          "change per line item."),
+                          "change per line item. ratios_ttm_latest_v: the latest trailing-twelve-month ratios and "
+                          "key metrics, one row per ratio, with peer_avg and industry_avg. ratios_ttm: the daily "
+                          "history of the same values."),
     ] = "edgar_quarterly_financials",
     limit: Annotated[
         int,
         Field(description="Most recent periods to return (1-12, default 5). 5 quarters include the same quarter "
-                          "last year; lower it only when the year-ago comparison is not wanted.", ge=1, le=12),
+                          "last year; lower it only when the year-ago comparison is not wanted. For ratios_ttm it "
+                          "counts daily snapshots; for ratios_ttm_latest_v it is ignored and every ratio comes back.",
+              ge=1, le=12),
     ] = 5,
     line_items: Annotated[
         Optional[list[str]],
         Field(description="Only these line items (max 50). Standardized camelCase names for the standardized and "
                           "growth tables, e.g. [\"revenue\", \"operatingIncome\", \"netIncome\", \"epsDiluted\", "
                           "\"operatingCashFlow\", \"freeCashFlow\"]; XBRL concepts for the as-filed tables, e.g. "
-                          "[\"us-gaap_Revenues\"]. Not allowed for edgar_eight_k.", max_length=50),
+                          "[\"us-gaap_Revenues\"]. The ratio tables (ratios_ttm_latest_v, ratios_ttm) take ratio "
+                          "names, e.g. [\"priceToEarningsRatio\", \"evToEBITDA\", \"freeCashFlowYield\", "
+                          "\"grossProfitMargin\"]; pass line_items for both, since a symbol has about 99 ratios. "
+                          "Not allowed for edgar_eight_k.", max_length=50),
     ] = None,
 ) -> CompanyFinancialsResult:
     """A company's EDGAR financial statements, read directly — the targeted tool for "what did X report", revenue / EPS / margins / cash flow by quarter or year, and the tables a financials_release refreshes.
@@ -72,6 +80,17 @@ async def company_financials(
                                             accession and filing_url
       edgar_eight_k                         financial tables extracted from 8-Ks
       edgar_financials_yoy_change_m         year-over-year change per line item
+      ratios_ttm_latest_v                   latest trailing-twelve-month ratios and key
+                                            metrics, one row per ratio, with peer_avg
+                                            and industry_avg
+      ratios_ttm                            the daily history of the same TTM values
+
+    RATIO TABLES (ratios_ttm_latest_v, ratios_ttm): rows are {symbol, ratio, value,
+    as_of_date, last_updated}, plus peer_avg and industry_avg on ratios_ttm_latest_v.
+    These are TTM values that are not read from a filing, so trace_data_sources does not
+    cite them. Unlike the EDGAR tables they also cover non-SEC filers. A symbol has about
+    99 ratios: pass line_items with ratio names. FLOW: compare a company's ratios with its
+    sector via get_sector_valuation.
 
     PASS line_items. The standardized tables hold dozens of line items per period, the
     as-filed tables hundreds of facts: an unfiltered edgar_10q_financials pull cost
