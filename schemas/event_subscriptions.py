@@ -1,7 +1,7 @@
 """Output schemas for tools/event_subscriptions.py.
 
-The two stream tools build their result locally in `_read_sse` (a bounded SSE read),
-so `StreamReadResult` models that envelope; each `events` item is the backend's
+The stream tools build their result locally in `_read_sse` (a bounded SSE read),
+so `StreamReadResult` (and `QuoteStreamResult` for stream_quotes) models that envelope; each `events` item is the backend's
 `Event` frame (src/models/subscription_events.py). Payloads differ per event_type, so
 `payload` stays an open object. Models carrying backend data use extra="allow".
 """
@@ -35,6 +35,31 @@ class StreamReadResult(BaseModel):
     )
     closed: Optional[str] = Field(None, description="Set when the server ended the stream (e.g. \"subscription deleted\"); do not reconnect.")
     elapsed_seconds: float = Field(description="Wall time this read held the stream open.")
+
+
+class QuoteStreamEvent(BaseModel):
+    """One snapshot / update / error frame from GET /quotes/stream."""
+
+    model_config = ConfigDict(extra="allow")
+
+    event: str = Field(description="\"snapshot\", \"update\" or \"error\".")
+    symbol: Optional[str] = Field(None, description="Ticker the frame belongs to.")
+    price: Optional[float] = Field(None, description="Current price; UK .L tickers are in pence.")
+    change: Optional[float] = Field(None, description="Change vs the prior close, in the price's units.")
+    change_percent: Optional[float] = Field(None, description="Percent change vs the prior close.")
+    volume: Optional[float] = Field(None, description="Shares traded in the session.")
+    timestamp: Optional[str] = Field(None, description="When the quote was taken.")
+    delay_status: Optional[str] = Field(None, description="Real time, delayed or closed.")
+
+
+class QuoteStreamResult(BaseModel):
+    events: list[QuoteStreamEvent] = Field(
+        description="Snapshot, update and error frames in arrival order. A frame whose data was not JSON "
+                    "comes through as {\"event\": ..., \"raw\": <text>}."
+    )
+    closed: Optional[str] = Field(None, description="Set when the server ended the stream.")
+    elapsed_seconds: float = Field(description="Wall time this read held the stream open.")
+    keepalives: int = Field(description="Keepalive frames received (dropped from `events`).")
 
 
 class EventFilter(BaseModel):
