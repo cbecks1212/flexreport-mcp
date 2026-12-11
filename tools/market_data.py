@@ -193,7 +193,7 @@ async def get_quotes(
     final quote). Every requested symbol comes back in either `quotes` or `errors`, the
     latter with a reason. UK .L prices are in pence.
 
-    For live updates, point to GET /quotes/stream. For history use
+    For live watching ("stream / watch / live quotes"), use stream_quotes. For history use
     get_technical_indicator_data (daily) or detect_intraday_outlier_jumps (today's tape).
 
     Returns {as_of, delay_status, quotes, errors}. A quote is {event, symbol, price,

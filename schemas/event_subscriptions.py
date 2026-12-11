@@ -1,7 +1,7 @@
 """Output schemas for tools/event_subscriptions.py.
 
-The two stream tools build their result locally in `_read_sse` (a bounded SSE read),
-so `StreamReadResult` models that envelope; each `events` item is the backend's
+The stream tools build their result locally in `_read_sse` (a bounded SSE read),
+so `StreamReadResult` (and `QuoteStreamResult` for stream_quotes) models that envelope; each `events` item is the backend's
 `Event` frame (src/models/subscription_events.py). Payloads differ per event_type, so
 `payload` stays an open object. Models carrying backend data use extra="allow".
 """
@@ -35,6 +35,24 @@ class StreamReadResult(BaseModel):
     )
     closed: Optional[str] = Field(None, description="Set when the server ended the stream (e.g. \"subscription deleted\"); do not reconnect.")
     elapsed_seconds: float = Field(description="Wall time this read held the stream open.")
+
+
+class QuoteStreamEvent(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    event: Optional[str] = Field(None, description="\"snapshot\", \"update\" or \"error\".")
+    symbol: Optional[str] = Field(None, description="Ticker the frame is for, when it is about one symbol.")
+    delay_status: Optional[str] = Field(None, description="Real time, delayed or closed.")
+
+
+class QuoteStreamResult(BaseModel):
+    events: list[QuoteStreamEvent] = Field(
+        description="Snapshot, update and error frames in arrival order; keepalives are dropped. A frame "
+                    "whose data was not JSON comes through as {\"raw\": <text>}. UK .L prices are in pence."
+    )
+    closed: Optional[str] = Field(None, description="Set when the server ended the stream.")
+    elapsed_seconds: float = Field(description="Wall time this read held the stream open.")
+    keepalives: int = Field(0, description="Keepalive frames received and dropped during the read.")
 
 
 class EventFilter(BaseModel):

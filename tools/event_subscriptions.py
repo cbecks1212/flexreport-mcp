@@ -1,5 +1,6 @@
 """Event subscription tools: push delivery of realtime events over the backend's
-Server-Sent Events streams (`/events`, `/event-subscription/{id}`).
+Server-Sent Events streams (`/events`, `/event-subscription/{id}`), plus the live
+quote stream (`/quotes/stream`), read the same way.
 
 A tool call returns once, so the two stream tools are BOUNDED READS: open the SSE
 stream with the caller's bearer, collect up to `max_events` matched events or wait
@@ -11,7 +12,7 @@ cursors all live in the API.
 import asyncio
 import json
 import time
-from typing import Annotated, Any, Optional
+from typing import Annotated, Any, Literal, Optional
 
 import httpx
 from mcp.server.fastmcp import Context
@@ -20,9 +21,10 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from client import MissingAuthError, auth_headers, get_client
-from core import mcp, _inbound_request, _send, _ok
+from core import mcp, _inbound_request, _send, _ok, _too_many_requests
 from schemas.event_subscriptions import (
     DeleteSubscriptionResult,
+    QuoteStreamResult,
     RegisterSubscriptionResult,
     StreamReadResult,
 )
@@ -61,6 +63,9 @@ _Symbols = Annotated[
     Field(description="Tickers to listen for (13f_* filer events carry the filer's CIK in the symbol slot). "
                       "Omit for every symbol."),
 ]
+# Same values as QuoteField in tools/market_data.py. Not imported from there: importing
+# that module here would register its tools ahead of their place in tools/__init__.
+_QuoteField = Literal["price", "change", "change_percent", "volume", "timestamp"]
 _SubscriptionId = Annotated[
     str,
     Field(description="The `subscription_id` returned by register_event_subscription.", min_length=1),
@@ -92,13 +97,22 @@ async def _read_sse(
     cursor: Optional[str],
     max_events: int,
     max_wait_seconds: int,
+    kinds: frozenset[str] = frozenset({"event"}),
 ) -> dict[str, Any]:
     """Bounded read of a backend SSE stream.
 
     Returns {"events": [...], "cursor": <last id seen, matched or not>, "closed": None | reason,
-    "elapsed_seconds": n}. `cursor` falls back to the one passed in when no frame carried an id,
-    so the agent can always feed it straight back into the next call. Errors come back as
-    `_send`'s {"error", "detail"} dict, so callers wrap the result in `_ok(...)`.
+    "elapsed_seconds": n, "keepalives": n}. `cursor` falls back to the one passed in when no
+    frame carried an id, so the agent can always feed it straight back into the next call.
+
+    `kinds` are the SSE event names collected into `events`, in arrival order; a frame of
+    any other kind than "event" has its kind added as `event` when its data does not carry
+    one. `keepalive` frames (and comment-only frames) are dropped but counted. The HTTP
+    stream is always closed on return, timeout or error.
+
+    Errors come back as `_send`'s {"error", "detail"} dict (a 429 with `limit`,
+    `retry_after` and `next_step`; a 503 with `retry_after`), so callers wrap the result
+    in `_ok(...)`.
     """
     max_events = max(1, min(int(max_events), _MAX_EVENTS_CAP))
     max_wait_seconds = max(1, min(int(max_wait_seconds), _MAX_WAIT_CAP_S))
@@ -112,6 +126,7 @@ async def _read_sse(
     events: list[Any] = []
     last_id: Optional[str] = cursor
     closed: Optional[str] = None
+    keepalives = 0
     started = time.monotonic()
 
     try:
@@ -128,6 +143,11 @@ async def _read_sse(
                     msg = f"Backend returned HTTP {resp.status_code}"
                     if resp.status_code == 401:
                         msg += " — not authenticated / token expired. Your MCP client should re-run the OAuth sign-in flow."
+                    retry_after = resp.headers.get("retry-after")
+                    if resp.status_code == 429:
+                        return _too_many_requests(msg, detail, retry_after)
+                    if resp.status_code == 503 and retry_after:
+                        return {"error": msg, "detail": detail, "retry_after": retry_after}
                     return {"error": msg, "detail": detail}
 
                 pending: list[str] = []
@@ -142,13 +162,18 @@ async def _read_sse(
                     if frame["id"]:
                         last_id = frame["id"]
                     kind = frame["event"]
-                    if kind == "event":
+                    if kind in kinds:
                         try:
-                            events.append(json.loads(frame["data"]))
+                            item: Any = json.loads(frame["data"])
                         except Exception:
-                            events.append({"raw": frame["data"]})
+                            item = {"raw": frame["data"]}
+                        if kind != "event" and isinstance(item, dict) and "event" not in item:
+                            item = {"event": kind, **item}
+                        events.append(item)
                         if len(events) >= max_events:
                             break
+                    elif kind == "keepalive" or (kind is None and not frame["data"]):
+                        keepalives += 1
                     elif kind == "closed":
                         try:
                             closed = json.loads(frame["data"]).get("reason") or "closed"
@@ -168,6 +193,7 @@ async def _read_sse(
         "cursor": last_id,
         "closed": closed,
         "elapsed_seconds": round(time.monotonic() - started, 1),
+        "keepalives": keepalives,
     }
 
 
@@ -243,6 +269,61 @@ async def stream_events(
         ctx, "/events", params,
         cursor=cursor, max_events=max_events, max_wait_seconds=max_wait_seconds,
     ))
+
+
+@mcp.tool(annotations=ToolAnnotations(title="Stream Quotes", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+async def stream_quotes(
+    ctx: Context,
+    symbols: Annotated[
+        list[str],
+        Field(description="Tickers to watch, e.g. [\"AAPL\", \"VOD.L\", \"^GSPC\"] (1-25).",
+              min_length=1, max_length=25),
+    ],
+    fields: Annotated[
+        Optional[list[_QuoteField]],
+        Field(description="Quote fields to return: price, change, change_percent, volume, timestamp. Omit for all."),
+    ] = None,
+    max_events: _MaxEvents = 50,
+    max_wait_seconds: _MaxWait = 30,
+) -> QuoteStreamResult:
+    """Watch live prices for up to 25 US/UK tickers — a bounded read of the quote
+    stream (`GET /quotes/stream`, SSE). Use this for "stream / watch / live quotes"
+    asks; for a one-off price ("quote X", "price of X") use get_quotes.
+
+    THE LOOP: call repeatedly to keep watching prices; each call opens with a snapshot
+    of every symbol, then updates as quotes change (about every 15 s while the market
+    is open); when the market is closed only snapshots and keepalives arrive, so use
+    get_quotes instead. delay_status on each event says real time, delayed or closed.
+    UK .L prices are in pence.
+
+    A call returns after `max_events` events or `max_wait_seconds` (cap 55 s, so it
+    returns before the load balancer's 60 s idle timeout), whichever comes first, and
+    always closes the stream so it stops counting toward the limit of 3 open streams
+    per user.
+
+    Returns {"events": [...], "closed": null | reason, "elapsed_seconds": n,
+    "keepalives": n}. `events` holds the snapshot, update and error frames in arrival
+    order, each tagged with its `event` kind; keepalive frames are dropped and only
+    counted in `keepalives`. An `error` event names a symbol the stream could not quote.
+
+    A 429 means 3 streams are already open for this user (or a rate limit was hit); a
+    503 means the server is at capacity. Both carry the API detail and Retry-After:
+    wait that long, or answer with get_quotes meanwhile. A 422 means an argument failed
+    validation. Requires auth (your MCP client attaches the OAuth bearer automatically).
+    """
+    syms = [s.strip() for s in symbols if s and s.strip()]
+    if not syms:
+        raise ToolError("`symbols` needs 1-25 tickers, e.g. [\"AAPL\"].")
+    params: dict[str, Any] = {"symbols": ",".join(syms)}
+    if fields:
+        params["fields"] = ",".join(fields)
+    result = _ok(await _read_sse(
+        ctx, "/quotes/stream", params,
+        cursor=None, max_events=max_events, max_wait_seconds=max_wait_seconds,
+        kinds=frozenset({"snapshot", "update", "error"}),
+    ))
+    result.pop("cursor", None)
+    return result
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Register Event Subscription", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
