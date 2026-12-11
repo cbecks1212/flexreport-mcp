@@ -24,6 +24,20 @@ SITUATE_DEFAULT_SECTIONS = ("web", "cards", "relations", "entailed")
 SITUATE_DEFAULT_KEYS = ("persisted_in", "sources", "entails", "preceded_by", "layer", "read_by", "refreshed_by")
 SituateSection = Literal["web", "cards", "relations", "entailed", "informs_relations", "episodes"]
 
+# The enums POST /get-realtime-events validates against (FR-039; 349 422s in 3 days with free strings).
+# Copied from the API as given; industry stays free (long list, served by list_sub_industries).
+RealtimeEventType = Literal[
+    "eps_update", "eps_release", "financials_release", "transcript_update", "8k_release", "ir_publication",
+    "earnings_themes", "news_evolution", "company_update", "biggest_gainer", "biggest_mover", "biggest_loser",
+    "13f_new", "13f_exited", "13f_significant_position_change", "realtime_ratings_update",
+    "financial_estimate_update", "strategy_update", "llm_basket_update", "stock_return_prediction_update",
+]
+RealtimeSector = Literal[
+    "Real Estate", "Healthcare", "Basic Materials", "Industrials", "Energy", "Consumer Cyclical", "Utilities",
+    "Consumer Defensive", "Financial Services", "Technology", "Communication Services",
+]
+RealtimeMarketCap = Literal["Micro-cap", "Small-cap", "Medium-cap", "Large-cap", "Mega-cap"]
+
 
 @mcp.tool(
     annotations=ToolAnnotations(title="Situate: What Is Going On Right Now", readOnlyHint=True, destructiveHint=False, openWorldHint=False),
@@ -251,7 +265,7 @@ def _market_params(event_types: Optional[list[str]], family: Optional[str], ques
 async def list_realtime_events(
     ctx: Context,
     event_type: Annotated[
-        str,
+        RealtimeEventType,
         Field(description="REQUIRED realtime event type from list_options(\"event_types\"), e.g. \"eps_update\", "
                           "\"8k_release\", \"ir_publication\"."),
     ],
@@ -259,10 +273,10 @@ async def list_realtime_events(
         Optional[list[str]],
         Field(description="Narrow to these tickers; always set on follow-up calls (an unfiltered call re-pulls the whole cache)."),
     ] = None,
-    sector: Annotated[Optional[list[str]], Field(description="Sector values from list_options(\"sectors\").")] = None,
+    sector: Annotated[Optional[list[RealtimeSector]], Field(description="Sector values from list_options(\"sectors\").")] = None,
     industry: Annotated[Optional[list[str]], Field(description="Industry values from list_sub_industries([...]).")] = None,
     market_cap: Annotated[
-        Optional[list[str]],
+        Optional[list[RealtimeMarketCap]],
         Field(description="Market-cap buckets, e.g. [\"Large-cap\", \"Mega-cap\"]."),
     ] = None,
 ) -> RealtimeEventsResult:
@@ -305,13 +319,38 @@ async def list_realtime_events(
         body["industry"] = industry
     if market_cap:
         body["market_cap"] = market_cap
-    events = _ok(await _send(ctx, "POST", "/get-realtime-events", json=body))
+    resp = await _send(ctx, "POST", "/get-realtime-events", json=body)
+    if _is_error(resp) and "HTTP 422" in str(resp.get("error")) and (text := _validation_text(resp.get("detail"))):
+        raise ToolError(f"Backend rejected the filters (HTTP 422): {text}")
+    events = _ok(resp)
     # report_inputs is the report-generation config (~27 KB/event against ~700 chars of
     # payload, 2026-10-23); agents never use it, so only report_inputs_key is passed on.
     for event in events if isinstance(events, list) else []:
         if isinstance(event, dict):
             event.pop("report_inputs", None)
     return RealtimeEventsResult(events=events)
+
+
+def _validation_text(detail: Any) -> Optional[str]:
+    """The field and allowed values of each item in a FastAPI 422 body
+    ({"detail": [{"loc", "msg", "input", "ctx": {"expected"}}]}), joined with "; ", or None
+    when the body is not in that shape (the generic error then carries it as is)."""
+    items = detail.get("detail") if isinstance(detail, dict) else None
+    if not isinstance(items, list) or not items:
+        return None
+    lines = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        loc = [str(p) for p in item.get("loc") or [] if p != "body"]
+        line = f"{'.'.join(loc) or 'request'}: {item.get('msg') or 'invalid value'}"
+        if "input" in item:
+            line += f" (got {item['input']!r})"
+        expected = (item.get("ctx") or {}).get("expected") if isinstance(item.get("ctx"), dict) else None
+        if expected and str(expected) not in line:
+            line += f"; allowed: {expected}"
+        lines.append(line)
+    return "; ".join(lines) or None
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Company Snapshot", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
