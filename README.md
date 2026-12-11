@@ -363,6 +363,13 @@ friendly), so auth rides each call. It holds **no credentials and no signing
 secret** — it validates the inbound bearer token and forwards it to the backend,
 which enforces scope, plan, and quota.
 
+When the backend answers **429**, every tool hands the agent a structured error
+(built in `core._send`) instead of a generic failure: `detail` (the backend's body,
+e.g. the reset time and upgrade path), `retry_after` (the `Retry-After` header),
+`limit` and `next_step`. A detail that mentions the quota is `limit: "plan_quota"`:
+the agent is told not to retry, to tell the user and to offer `upgrade_plan`.
+Anything else is `limit: "rate_limit"` (per-minute): retry after `Retry-After`.
+
 ### How it works
 
 Sign-in is a standard browser **authorization-code + PKCE** flow, run by your MCP

@@ -10,7 +10,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from core import mcp, _send, _ok
+from core import mcp, _send, _ok, _error_text, _is_error, _is_quota
 from schemas.company_data_updates import (
     AnalystEstimatesResult,
     EarningsHistoryResult,
@@ -27,13 +27,10 @@ InsiderRole = Literal["ceo", "director", "founder", "ten_pct_owner"]
 Symbol = Annotated[str, Field(description="Ticker, e.g. \"CSCO\".", pattern=_TICKER_PATTERN)]
 
 
-def _is_error(resp: Any) -> bool:
-    return isinstance(resp, dict) and "error" in resp and set(resp) <= {"error", "detail"}
-
-
 def _payload(resp: Any, path: str, hint: str) -> Any:
-    """The backend's JSON, with 422 and 429 raised with a hint (401 and the rest via _ok)."""
-    if _is_error(resp):
+    """The backend's JSON, with 422 and a per-minute 429 raised with a hint (a quota 429, 401 and
+    the rest via _ok)."""
+    if _is_error(resp) and not _is_quota(resp):
         err = str(resp.get("error", ""))
         detail = resp.get("detail")
         if detail not in (None, "") and not isinstance(detail, str):
@@ -42,11 +39,7 @@ def _payload(resp: Any, path: str, hint: str) -> Any:
         if "HTTP 422" in err:
             raise ToolError(f"{path} rejected the request (HTTP 422): {hint}{suffix}")
         if "HTTP 429" in err:
-            raise ToolError(
-                f"{path} is rate-limited to 100 requests/minute per user (or the plan's quota is used up) and the "
-                "limit was hit. Wait a minute before retrying, answer from results already fetched, or call "
-                "upgrade_plan if the user hit their plan quota." + suffix
-            )
+            raise ToolError(f"{path} is rate-limited to 100 requests/minute per user. " + _error_text(resp))
     return _ok(resp)
 
 

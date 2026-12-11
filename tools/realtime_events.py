@@ -8,7 +8,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from core import mcp, _send, _ok, compact_output
+from core import mcp, _send, _ok, _is_error, compact_output
 from schemas.realtime_events import (
     CompanySnapshotResult,
     EventOntologyResult,
@@ -209,7 +209,7 @@ async def situate(
 
     *results, mine = await asyncio.gather(*[
         _send(ctx, "GET", "/situate-company", params={"symbol": s, **params}) for s in syms], _user_tools(ctx))
-    errors = [r for r in results if isinstance(r, dict) and "error" in r and set(r) <= {"error", "detail"}]
+    errors = [r for r in results if _is_error(r)]
     if len(errors) == len(results):
         _ok(errors[0])  # every symbol failed: raise the backend error instead of returning only errors
     return _with_user_tools({"situations": dict(zip(syms, results))}, mine)

@@ -147,6 +147,7 @@ async def _send(
 
     Errors (missing auth, transport failure, non-2xx) are returned as a dict with
     an "error" key rather than raised, so the agent receives a clean, readable message.
+    A 429 also carries `limit`, `retry_after` and `next_step` (see `_too_many_requests`).
     """
     try:
         headers = auth_headers(_inbound_request(ctx), required=require_auth)
@@ -171,6 +172,8 @@ async def _send(
         msg = f"Backend returned HTTP {resp.status_code}"
         if resp.status_code == 401:
             msg += " — not authenticated / token expired. Your MCP client should re-run the OAuth sign-in flow."
+        if resp.status_code == 429:
+            return _too_many_requests(msg, detail, resp.headers.get("retry-after"))
         return {"error": msg, "detail": detail}
 
     if raw:
@@ -180,6 +183,71 @@ async def _send(
         return resp.json()
     except Exception:
         return {"error": "Backend returned a non-JSON response", "detail": resp.text}
+
+
+# Keys `_send` may put in an error dict. Only a 429 adds more than error/detail:
+# `limit` ("plan_quota" or "rate_limit"), `retry_after` (the Retry-After header, or
+# None) and `next_step` (what the agent should do).
+ERROR_KEYS = frozenset({"error", "detail", "limit", "retry_after", "next_step"})
+
+
+def _is_error(resp: Any) -> bool:
+    """True when `resp` is the error dict `_send` returns rather than backend data."""
+    return isinstance(resp, dict) and "error" in resp and set(resp) <= ERROR_KEYS
+
+
+def _is_quota(resp: Any) -> bool:
+    """True when `resp` is `_send`'s 429 error for a used-up plan quota (not a per-minute limit)."""
+    return _is_error(resp) and resp.get("limit") == "plan_quota"
+
+
+def _too_many_requests(msg: str, detail: Any, retry_after: str | None) -> dict:
+    """`_send`'s structured error for a 429, carrying the backend detail and Retry-After.
+
+    The backend answers 429 both for a used-up plan quota and for a per-minute rate
+    limit; its detail names the quota for the former, so that is how the two are told
+    apart. A quota is not retried (it resets on the plan's schedule; upgrade_plan
+    raises it); a rate limit is retried after Retry-After.
+    """
+    text = detail if isinstance(detail, str) else json.dumps(detail, default=str)
+    # Retry-After is delta-seconds or an HTTP date
+    if not retry_after:
+        wait = "a minute"
+    elif retry_after.strip().isdigit():
+        wait = f"{retry_after.strip()} seconds"
+    else:
+        wait = f"until {retry_after}"
+    if "quota" in (text or "").lower():
+        return {
+            "error": f"{msg} — plan quota used up",
+            "detail": detail,
+            "limit": "plan_quota",
+            "retry_after": retry_after,
+            "next_step": "Do not retry. Tell the user their plan quota is used up, with the reset time from "
+                         "the detail if it gives one, and offer upgrade_plan for a link to raise the limit. "
+                         "Answer from results already fetched meanwhile.",
+        }
+    return {
+        "error": f"{msg} — rate limited",
+        "detail": detail,
+        "limit": "rate_limit",
+        "retry_after": retry_after,
+        "next_step": f"Per-minute rate limit, not the plan quota: wait {wait} before retrying, "
+                     "and answer from results already fetched meanwhile.",
+    }
+
+
+def _error_text(resp: dict) -> str:
+    """One readable line for `_send`'s error dict: error, next step, Retry-After, backend detail."""
+    msg = str(resp["error"])
+    if resp.get("next_step"):
+        msg += f". {resp['next_step']}"
+    if resp.get("retry_after"):
+        msg += f" Retry-After: {resp['retry_after']}."
+    if resp.get("detail") not in (None, ""):
+        detail = resp["detail"] if isinstance(resp["detail"], str) else json.dumps(resp["detail"], default=str)
+        msg += f": {detail[:2000]}" if not resp.get("next_step") else f" Backend detail: {detail[:2000]}"
+    return msg
 
 
 async def _request_capped(method: str, path: str, headers: dict, max_bytes: int, **kwargs: Any) -> httpx.Response | int:
@@ -203,16 +271,12 @@ def _ok(resp: Any) -> Any:
     """Raise `_send`'s error dict as a ToolError; pass any other response through.
 
     A tool with an output schema (a `schemas/` model as its return type) has every
-    successful result validated against that schema, so the `{"error", "detail"}`
+    successful result validated against that schema, so the `{"error", "detail", ...}`
     dict `_send` returns would fail validation. Raised, it becomes an isError result,
     which the SDK does not validate, and the agent still reads the backend detail.
     """
-    if isinstance(resp, dict) and "error" in resp and set(resp) <= {"error", "detail"}:
-        msg = str(resp["error"])
-        if resp.get("detail") not in (None, ""):
-            detail = resp["detail"] if isinstance(resp["detail"], str) else json.dumps(resp["detail"], default=str)
-            msg += f": {detail[:2000]}"
-        raise ToolError(msg)
+    if _is_error(resp):
+        raise ToolError(_error_text(resp))
     return resp
 
 
