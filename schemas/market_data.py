@@ -52,6 +52,39 @@ class TechnicalSnapshotResult(BaseModel):
     )
 
 
+class Quote(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    event: Optional[str] = None
+    symbol: str = Field(description="Ticker the quote belongs to.")
+    price: Optional[float] = Field(None, description="Current price; UK .L tickers are in pence.")
+    change: Optional[float] = Field(None, description="Change vs the prior close, in the price's units.")
+    change_percent: Optional[float] = Field(None, description="Percent change vs the prior close.")
+    volume: Optional[float] = Field(None, description="Shares traded in the session.")
+    timestamp: Optional[str] = Field(None, description="When the quote was taken.")
+    delay_status: Optional[str] = Field(None, description="Real time, delayed or closed for this quote.")
+
+
+class QuoteError(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    symbol: str = Field(description="Requested ticker with no quote.")
+    message: str = Field(description="Why no quote came back.")
+
+
+class QuotesResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    as_of: str = Field(description="When the quotes were served.")
+    delay_status: str = Field(
+        description="Real time, delayed or closed; closed means the quotes are the last session's final quote."
+    )
+    quotes: list[Quote] = Field(default_factory=list, description="One quote per symbol that has one.")
+    errors: list[QuoteError] = Field(
+        default_factory=list, description="Requested symbols with no quote, each with the reason."
+    )
+
+
 class IntradayPoint(BaseModel):
     model_config = ConfigDict(extra="allow")
 

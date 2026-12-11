@@ -17,6 +17,7 @@ from schemas.market_data import (
     EarningsMoveResult,
     IntradayOutlierResult,
     MarketOpenResult,
+    QuotesResult,
     TechnicalIndicatorResult,
     TechnicalSnapshotResult,
 )
@@ -32,6 +33,7 @@ SnapshotIndicator = Literal[
     "sma", "ema", "rsi", "macd", "bollinger_bands", "adx", "atr", "obv",
     "stoch", "mfi", "cci", "mom", "roc", "willr", "sar", "aroon",
 ]
+QuoteField = Literal["price", "change", "change_percent", "volume", "timestamp"]
 _SignalFlag = Annotated[Optional[bool], Field(description="Filter on this stored signal flag. Omit to not filter on it.")]
 
 
@@ -169,6 +171,57 @@ async def get_technical_snapshot(
     if not isinstance(data, dict):
         raise ToolError(f"Unexpected /technical-snapshot response: {str(data)[:500]}")
     return TechnicalSnapshotResult.model_validate(data)
+
+
+@mcp.tool(annotations=ToolAnnotations(title="Get Quotes", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+async def get_quotes(
+    ctx: Context,
+    symbols: Annotated[
+        list[str],
+        Field(description="Tickers to quote, e.g. [\"AAPL\", \"VOD.L\", \"^GSPC\"] (1-25).",
+              min_length=1, max_length=25),
+    ],
+    fields: Annotated[
+        Optional[list[QuoteField]],
+        Field(description="Quote fields to return: price, change, change_percent, volume, timestamp. Omit for all."),
+    ] = None,
+) -> QuotesResult:
+    """Current price and change vs the prior close for up to 25 US/UK tickers in one call.
+
+    Use this for "quote X", "price of X" or "how is X trading". `delay_status` says
+    whether the quotes are real time, delayed or closed (closed = the last session's
+    final quote). Every requested symbol comes back in either `quotes` or `errors`, the
+    latter with a reason. UK .L prices are in pence.
+
+    For live updates, point to GET /quotes/stream. For history use
+    get_technical_indicator_data (daily) or detect_intraday_outlier_jumps (today's tape).
+
+    Returns {as_of, delay_status, quotes, errors}. A quote is {event, symbol, price,
+    change, change_percent, volume, timestamp, delay_status}; fields not requested are
+    left out.
+
+    A 422 means an argument failed validation. A 401 means the sign-in expired (your MCP
+    client re-runs OAuth). A 429 means the rate limit or the plan quota was hit. Requires
+    auth (your MCP client attaches the OAuth bearer automatically); counts toward plan quota.
+    """
+    body: dict[str, Any] = {"symbols": symbols}
+    if fields:
+        body["fields"] = fields
+
+    resp = await _send(ctx, "POST", "/quotes", json=body)
+    if isinstance(resp, dict) and "HTTP 422" in str(resp.get("error", "")):
+        detail = resp.get("detail")
+        if detail not in (None, "") and not isinstance(detail, str):
+            detail = json.dumps(detail, default=str)
+        raise ToolError(
+            "/quotes rejected the arguments (HTTP 422): check symbols (1-25 tickers) and fields "
+            "(price, change, change_percent, volume, timestamp)."
+            + (f" Backend detail: {str(detail)[:1000]}" if detail not in (None, "") else "")
+        )
+    data = _ok(resp)
+    if not isinstance(data, dict):
+        raise ToolError(f"Unexpected /quotes response: {str(data)[:500]}")
+    return QuotesResult.model_validate(data)
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Detect Intraday Outlier Jumps", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
