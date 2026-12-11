@@ -15,7 +15,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from core import mcp, _send, _ok, _request_capped, MAX_RESPONSE_BYTES, compact_output
+from core import mcp, _send, _ok, _is_error, _request_capped, MAX_RESPONSE_BYTES, compact_output
 from schemas.data_feeds import (
     DatasetFormat,
     DeleteUserDataFeedResult,
@@ -48,6 +48,18 @@ def _collapse_documents(pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if (page.get("published_at") or "") > (doc.get("published_at") or ""):
             doc["published_at"] = page.get("published_at")
     return list(docs.values())
+
+
+def _limit_detail(resp: dict) -> str:
+    """Retry-After and the backend detail of `_send`'s 429 error, for a per-tool limit message."""
+    text = ""
+    if resp.get("retry_after"):
+        text += f" Retry-After: {resp['retry_after']}."
+    detail = resp.get("detail")
+    if detail not in (None, ""):
+        detail = detail if isinstance(detail, str) else json.dumps(detail, default=str)
+        text += f" Backend detail: {detail[:1000]}"
+    return text
 
 
 @mcp.tool(
@@ -181,11 +193,11 @@ async def download_dataset(
             body["event_types"] = list(event_types)
 
     resp = await _send(ctx, "POST", "/download-flexreport-dataset", json=body)
-    if isinstance(resp, dict) and "HTTP 429" in str(resp.get("error", "")):
+    if _is_error(resp) and resp.get("limit") == "rate_limit":  # a quota 429 is raised by _ok
         raise ToolError(
-            "download_dataset's limit is 3 calls per week per user and it has been used up (or the plan's "
-            "daily quota is). Do not retry: answer from rows already fetched, use explore_data_catalogue for "
-            "the same data, or call upgrade_plan if the user hit their plan quota."
+            "download_dataset's limit is 3 calls per week per user and it has been used up. Do not retry: "
+            "answer from rows already fetched or use explore_data_catalogue for the same data."
+            + _limit_detail(resp)
         )
     rows = _ok(resp)
     if not isinstance(rows, list):
@@ -318,10 +330,10 @@ async def draft_custom_dataset(
         body["feedback"] = feedback
 
     resp = await _send(ctx, "POST", "/draft-custom-dataset", json=body)
-    if isinstance(resp, dict) and "HTTP 429" in str(resp.get("error", "")):
+    if _is_error(resp) and resp.get("limit") == "rate_limit":  # a quota 429 is raised by _ok
         raise ToolError(
-            "draft_custom_dataset's limit is 20 drafts per hour per user (or the plan's daily quota) and it has "
-            "been used up. Work from a draft already returned, or call upgrade_plan if the user hit their plan quota."
+            "draft_custom_dataset's limit is 20 drafts per hour per user and it has been used up. Work from "
+            "a draft already returned." + _limit_detail(resp)
         )
     return _ok(resp)
 

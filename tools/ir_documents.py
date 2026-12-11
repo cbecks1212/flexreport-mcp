@@ -9,7 +9,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from core import mcp, _send, _ok, compact_output
+from core import mcp, _send, _ok, _error_text, _is_error, compact_output
 from schemas.ir_documents import IrContentResult, IrDocumentAnalysisResult, IrDocumentsResult
 
 
@@ -24,15 +24,10 @@ _PAGE_FRAGMENT = re.compile(r"#page=\d+$")
 
 
 def _payload(resp: Any, path: str) -> Any:
-    """The backend's JSON, with 429 (and, via _ok, 401 and every other error) raised as a ToolError."""
-    if isinstance(resp, dict) and "HTTP 429" in str(resp.get("error", "")):
-        detail = resp.get("detail")
-        raise ToolError(
-            f"{path} is rate-limited to 100 requests/minute per user (or the plan's quota is used up) and the "
-            "limit was hit. Wait a minute before retrying, answer from results already fetched, or call "
-            "upgrade_plan if the user hit their plan quota."
-            + (f" Backend detail: {str(detail)[:500]}" if detail not in (None, "") else "")
-        )
+    """The backend's JSON, with a per-minute 429 (and, via _ok, a quota 429, 401 and every other
+    error) raised as a ToolError."""
+    if _is_error(resp) and resp.get("limit") == "rate_limit":
+        raise ToolError(f"{path} is rate-limited to 100 requests/minute per user. " + _error_text(resp))
     return _ok(resp)
 
 

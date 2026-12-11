@@ -50,6 +50,59 @@ async def test_send_401_tells_client_to_reauth(backend):
     assert result["detail"] == {"detail": "expired"}
 
 
+async def test_send_429_plan_quota_points_to_upgrade_plan(backend):
+    detail = {"detail": "Monthly request quota reached. Resets 2026-12-01T00:00:00Z; upgrade for more."}
+    backend.handler = lambda r: httpx.Response(429, json=detail, headers={"Retry-After": "3600"})
+    result = await _send(ctx(), "GET", "/thing")
+    assert "429" in result["error"] and "quota" in result["error"]
+    assert result["detail"] == detail
+    assert result["limit"] == "plan_quota"
+    assert result["retry_after"] == "3600"
+    assert "upgrade_plan" in result["next_step"] and "Do not retry" in result["next_step"]
+    with pytest.raises(ToolError) as e:
+        _ok(result)
+    assert "upgrade_plan" in str(e.value) and "Resets 2026-12-01" in str(e.value) and "3600" in str(e.value)
+
+
+async def test_send_429_rate_limit_carries_retry_after(backend):
+    backend.handler = lambda r: httpx.Response(429, json={"detail": "Rate limit exceeded: 100 per 1 minute"},
+                                               headers={"Retry-After": "12"})
+    result = await _send(ctx(), "GET", "/thing")
+    assert result["limit"] == "rate_limit"
+    assert result["retry_after"] == "12"
+    assert "12 seconds" in result["next_step"] and "upgrade_plan" not in result["next_step"]
+    assert result["detail"] == {"detail": "Rate limit exceeded: 100 per 1 minute"}
+    with pytest.raises(ToolError, match="Rate limit exceeded"):
+        _ok(result)
+
+
+async def test_tool_429_handlers_pass_quota_detail_through(backend):
+    """Tools with their own per-minute 429 text still hand a quota 429 through with its detail."""
+    from tools.company_data_updates import _payload as cdu_payload
+    from tools.ir_documents import _payload as ir_payload
+
+    backend.handler = lambda r: httpx.Response(429, json={"detail": "Daily quota of 500 reached; resets 00:00 UTC"})
+    quota = await _send(ctx(), "GET", "/thing")
+    for raise_it in (lambda: ir_payload(quota, "/x"), lambda: cdu_payload(quota, "/x", "hint")):
+        with pytest.raises(ToolError) as e:
+            raise_it()
+        assert "upgrade_plan" in str(e.value) and "resets 00:00 UTC" in str(e.value)
+        assert "100 requests/minute" not in str(e.value)
+
+    backend.handler = lambda r: httpx.Response(429, json={"detail": "Too many requests"}, headers={"Retry-After": "30"})
+    rate = await _send(ctx(), "GET", "/thing")
+    with pytest.raises(ToolError, match="100 requests/minute.*30 seconds"):
+        ir_payload(rate, "/x")
+
+
+async def test_send_429_without_retry_after(backend):
+    backend.handler = lambda r: httpx.Response(429, text="Too Many Requests")
+    result = await _send(ctx(), "GET", "/thing")
+    assert result["limit"] == "rate_limit"
+    assert result["retry_after"] is None
+    assert result["detail"] == "Too Many Requests"
+
+
 async def test_send_error_with_text_body(backend):
     backend.handler = lambda r: httpx.Response(502, text="Bad Gateway")
     assert await _send(ctx(), "GET", "/thing") == {"error": "Backend returned HTTP 502", "detail": "Bad Gateway"}
