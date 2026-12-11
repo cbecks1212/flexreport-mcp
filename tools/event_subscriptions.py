@@ -11,7 +11,7 @@ cursors all live in the API.
 import asyncio
 import json
 import time
-from typing import Annotated, Any, Optional
+from typing import Annotated, Any, Literal, Optional
 
 import httpx
 from mcp.server.fastmcp import Context
@@ -20,9 +20,10 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from client import MissingAuthError, auth_headers, get_client
-from core import mcp, _inbound_request, _send, _ok
+from core import mcp, _inbound_request, _send, _ok, _too_many_requests
 from schemas.event_subscriptions import (
     DeleteSubscriptionResult,
+    QuoteStreamResult,
     RegisterSubscriptionResult,
     StreamReadResult,
 )
@@ -67,6 +68,50 @@ _SubscriptionId = Annotated[
 ]
 
 
+# stream_quotes (GET /quotes/stream). Same values as QuoteField in tools/market_data.py;
+# not imported from there, since importing that module here would register its tools
+# ahead of their place in tools/__init__.
+_QuoteField = Literal["price", "change", "change_percent", "volume", "timestamp"]
+_QUOTE_EVENT_KINDS = frozenset({"snapshot", "update", "error"})
+
+
+def _quote_stream_error(status: int, detail: Any, retry_after: Optional[str]) -> dict[str, Any]:
+    """Structured error for a 429 / 503 from GET /quotes/stream, in `_send`'s error-dict shape.
+
+    A 429 there is the 3-open-streams-per-user cap, not a per-minute rate limit, so it
+    gets its own next_step rather than `_too_many_requests`' wording (a plan-quota 429,
+    if the backend ever sends one, still goes through that helper). A 503 is the
+    process-wide stream cap. Both carry the backend detail and Retry-After.
+    """
+    msg = f"Backend returned HTTP {status}"
+    text = detail if isinstance(detail, str) else json.dumps(detail, default=str)
+    if status == 429 and "quota" in (text or "").lower():
+        return _too_many_requests(msg, detail, retry_after)
+    if not retry_after:
+        wait = "a little while"
+    elif retry_after.strip().isdigit():
+        wait = f"{retry_after.strip()} seconds"
+    else:
+        wait = f"until {retry_after}"
+    if status == 429:
+        return {
+            "error": f"{msg} — too many open quote streams (max 3 per user)",
+            "detail": detail,
+            "limit": "stream_cap",
+            "retry_after": retry_after,
+            "next_step": f"Open-stream cap, not a per-minute rate limit: wait {wait}, or until an earlier "
+                         "stream_quotes read (or another open quote stream) closes, then call stream_quotes "
+                         "again. Use get_quotes for one-off prices meanwhile.",
+        }
+    return {
+        "error": f"{msg} — quote streaming is at capacity",
+        "detail": detail,
+        "retry_after": retry_after,
+        "next_step": f"The server's quote-stream capacity is full: wait {wait} before calling stream_quotes "
+                     "again, and use get_quotes for one-off prices meanwhile.",
+    }
+
+
 def _parse_frame(lines: list[str]) -> dict[str, Any]:
     """Assemble one SSE frame from its field lines (the text between blank lines)."""
     frame: dict[str, Any] = {"id": None, "event": None, "data": []}
@@ -92,6 +137,7 @@ async def _read_sse(
     cursor: Optional[str],
     max_events: int,
     max_wait_seconds: int,
+    quote_stream: bool = False,
 ) -> dict[str, Any]:
     """Bounded read of a backend SSE stream.
 
@@ -99,6 +145,11 @@ async def _read_sse(
     "elapsed_seconds": n}. `cursor` falls back to the one passed in when no frame carried an id,
     so the agent can always feed it straight back into the next call. Errors come back as
     `_send`'s {"error", "detail"} dict, so callers wrap the result in `_ok(...)`.
+
+    `quote_stream=True` (stream_quotes only) collects `snapshot` / `update` / `error`
+    frames in arrival order, counts keepalive frames instead of keeping them, turns a
+    429 / 503 into `_quote_stream_error`'s structured error, and returns
+    {"events", "closed", "elapsed_seconds", "keepalives"} (no cursor).
     """
     max_events = max(1, min(int(max_events), _MAX_EVENTS_CAP))
     max_wait_seconds = max(1, min(int(max_wait_seconds), _MAX_WAIT_CAP_S))
@@ -112,6 +163,7 @@ async def _read_sse(
     events: list[Any] = []
     last_id: Optional[str] = cursor
     closed: Optional[str] = None
+    keepalives = 0
     started = time.monotonic()
 
     try:
@@ -128,6 +180,8 @@ async def _read_sse(
                     msg = f"Backend returned HTTP {resp.status_code}"
                     if resp.status_code == 401:
                         msg += " — not authenticated / token expired. Your MCP client should re-run the OAuth sign-in flow."
+                    if quote_stream and resp.status_code in (429, 503):
+                        return _quote_stream_error(resp.status_code, detail, resp.headers.get("retry-after"))
                     return {"error": msg, "detail": detail}
 
                 pending: list[str] = []
@@ -137,11 +191,29 @@ async def _read_sse(
                         continue
                     if not pending:
                         continue
+                    comment_only = all(p.startswith(":") for p in pending)
                     frame = _parse_frame(pending)
                     pending = []
                     if frame["id"]:
                         last_id = frame["id"]
                     kind = frame["event"]
+                    if quote_stream:
+                        if kind in _QUOTE_EVENT_KINDS:
+                            try:
+                                data: Any = json.loads(frame["data"])
+                            except Exception:
+                                data = {"raw": frame["data"]}
+                            if isinstance(data, dict):
+                                data.setdefault("event", kind)
+                            else:
+                                data = {"event": kind, "data": data}
+                            events.append(data)
+                            if len(events) >= max_events:
+                                break
+                            continue
+                        if kind == "keepalive" or (kind is None and comment_only):
+                            keepalives += 1
+                            continue
                     if kind == "event":
                         try:
                             events.append(json.loads(frame["data"]))
@@ -163,6 +235,13 @@ async def _read_sse(
             return {"error": f"Request to backend failed: {e}"}
         # a transport hiccup after some frames: return them, the cursor resumes the rest
 
+    if quote_stream:
+        return {
+            "events": events,
+            "closed": closed,
+            "elapsed_seconds": round(time.monotonic() - started, 1),
+            "keepalives": keepalives,
+        }
     return {
         "events": events,
         "cursor": last_id,
@@ -242,6 +321,58 @@ async def stream_events(
     return _ok(await _read_sse(
         ctx, "/events", params,
         cursor=cursor, max_events=max_events, max_wait_seconds=max_wait_seconds,
+    ))
+
+
+@mcp.tool(annotations=ToolAnnotations(title="Stream Quotes", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+async def stream_quotes(
+    ctx: Context,
+    symbols: Annotated[
+        list[str],
+        Field(description="Tickers to watch, e.g. [\"AAPL\", \"VOD.L\", \"^GSPC\"] (1-25); sent as one "
+                          "comma-separated `symbols` parameter.",
+              min_length=1, max_length=25),
+    ],
+    fields: Annotated[
+        Optional[list[_QuoteField]],
+        Field(description="Quote fields to return: price, change, change_percent, volume, timestamp. Omit for all."),
+    ] = None,
+    max_events: _MaxEvents = 50,
+    max_wait_seconds: _MaxWait = 30,
+) -> QuoteStreamResult:
+    """Watch live prices for up to 25 US/UK tickers — a bounded read of the backend's
+    quote stream (`GET /quotes/stream`, SSE). Use this for "stream / watch / live
+    quotes"; for a one-off price use get_quotes.
+
+    THE LOOP: call repeatedly to keep watching prices; each call opens with a snapshot
+    of every symbol, then updates as quotes change (about every 15 s while the market is
+    open). A call returns after `max_events` events or `max_wait_seconds` (cap 55 s),
+    whichever comes first, and always closes its stream. When the market is closed only
+    snapshots and keepalives arrive, so use get_quotes instead.
+
+    Returns {"events": [...], "closed": null | reason, "elapsed_seconds": n,
+    "keepalives": n}. `events` holds snapshot, update and error frames in arrival
+    order, each tagged by `event`; quote frames carry {symbol, price, change,
+    change_percent, volume, timestamp, delay_status} (fields not requested are left
+    out). Keepalive frames are dropped and only counted. delay_status on each event says
+    real time, delayed or closed. UK .L prices are in pence.
+
+    Limits: at most 25 symbols per stream and 3 open streams per user — a 429 means
+    the stream cap (wait for Retry-After or for another stream to close); a 503 means
+    the server's stream capacity is full (wait for Retry-After). Either way get_quotes
+    still works meanwhile. A 401 means the sign-in expired (your MCP client re-runs
+    OAuth). Requires auth (your MCP client attaches the OAuth bearer automatically).
+    """
+    syms = [s.strip() for s in symbols if s and s.strip()]
+    if not syms:
+        raise ToolError("`symbols` is required — 1-25 tickers, e.g. [\"AAPL\", \"VOD.L\"].")
+    params: dict[str, Any] = {"symbols": ",".join(syms)}
+    if fields:
+        params["fields"] = ",".join(fields)
+    return _ok(await _read_sse(
+        ctx, "/quotes/stream", params,
+        cursor=None, max_events=max_events, max_wait_seconds=max_wait_seconds,
+        quote_stream=True,
     ))
 
 
