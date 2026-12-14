@@ -1,4 +1,5 @@
-"""Institutional ownership tools: 13F position changes, ownership by manager type, portfolio allocation."""
+"""Institutional ownership tools: 13F position changes, ownership by manager type, portfolio allocation,
+sector weights by manager type."""
 
 from typing import Annotated, Any, Literal, Optional
 
@@ -12,10 +13,19 @@ from schemas.institutional_ownership import (
     CikAllocationResult,
     OwnershipByManagerTypeResult,
     PositionChangesResult,
+    SectorWeightsResult,
 )
 
 
 PositionStatus = Literal["NEW", "CLOSED", "INCREASED", "DECREASED", "UNCHANGED"]
+
+# Same values as tools.earnings_season.Sector. Not imported from there: this module is
+# imported first, and importing that one here would register its tools (and
+# ir_documents') ahead of these, changing the advertised tool order.
+Sector = Literal[
+    "Basic Materials", "Communication Services", "Consumer Cyclical", "Consumer Defensive", "Energy",
+    "Financial Services", "Healthcare", "Industrials", "Real Estate", "Technology", "Utilities",
+]
 
 # Without a limit, industry is ~860-1,000 rows and 300 KB against ~77 rows and 25 KB for
 # sector. Prior-quarter weights are still calculated when the limit is low.
@@ -187,3 +197,71 @@ async def get_13f_cik_allocation(
         note = (f"No holdings for CIK {cik}. Confirm the CIK with list_options(\"institutional_managers\", cik=...): "
                 "the filer may hold nothing that maps to a covered symbol.")
     return CikAllocationResult(cik=cik, group_by=group_by, limit=quarters, count=len(rows), rows=rows, note=note)
+
+
+@mcp.tool(annotations=ToolAnnotations(title="Get 13F Sector Weights", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+async def get_13f_sector_weights(
+    ctx: Context,
+    manager_type: Annotated[
+        list[str],
+        Field(description="Manager types from list_options(\"institutional_investor_types\"), e.g. [\"Hedge Fund\", "
+                          "\"Mutual Fund Manager\"]. Default [\"Hedge Fund\"].", min_length=1),
+    ] = ["Hedge Fund"],
+    sectors: Annotated[
+        Optional[list[Sector]],
+        Field(description="Only these sectors, e.g. [\"Technology\", \"Energy\"]. Omit for all 11."),
+    ] = None,
+    min_portfolio_value: Annotated[
+        int,
+        Field(description="Only managers whose 13F portfolio is at least this many DOLLARS (default 3000000000 = "
+                          "$3B).", ge=0),
+    ] = 3_000_000_000,
+    limit: Annotated[
+        int,
+        Field(description="Most recent QUARTERS, not rows (1-8, default 1 = latest only).", ge=1, le=8),
+    ] = 1,
+) -> SectorWeightsResult:
+    """How hedge funds and other large 13F filers are positioned by sector, and how that changed from the previous quarter — the direct read for "which sectors are hedge funds overweight?".
+
+    Returns {"manager_type", "sectors", "min_portfolio_value", "limit", "count", "rows",
+    "note"}, one row per (quarter, manager type, sector), newest quarter first. A row is {date,
+    manager_type, sector, num_managers, value, weight_pct, median_manager_weight_pct,
+    num_managers_compared, previous_quarter_weight_pct, weight_chg_pts}. Pass two manager
+    types (e.g. ["Hedge Fund", "Mutual Fund Manager"]) to compare them sector by sector.
+
+    READING THE NUMBERS:
+    - `weight_pct` is DOLLAR-WEIGHTED, so the largest managers drive it.
+      `median_manager_weight_pct` is the typical manager's weight.
+    - Both are PERCENTS, NOT fractions: 27.88 = 27.88%. Do not multiply by 100.
+    - `weight_chg_pts` is in PERCENTAGE POINTS and compares only managers that filed in both
+      quarters (`num_managers_compared`), so it can differ slightly from `weight_pct` minus
+      `previous_quarter_weight_pct`.
+    - The previous-quarter fields can be null.
+
+    LIMITS:
+    - Weights shift with prices as well as trades, so a rising weight is NOT proof of
+      buying (nor a falling one of selling).
+    - 13Fs are quarter-end US long stock positions, filed up to 45 days later: no shorts,
+      options or ETFs. ALWAYS quote the row's `date`.
+
+    AN EMPTY RESULT means no rows matched, not an error: `note` is set only then. A 422
+    means an invalid filter (check manager_type against
+    list_options("institutional_investor_types")). Requires auth (your MCP client attaches
+    the OAuth bearer automatically). Rate-limited 100/min; counts toward plan quota.
+    """
+    manager_types = list(dict.fromkeys(manager_type))
+    body: dict[str, Any] = {"manager_type": manager_types, "min_portfolio_value": min_portfolio_value, "limit": limit}
+    sector_list = list(dict.fromkeys(sectors)) if sectors else None
+    if sector_list:
+        body["sectors"] = sector_list
+    rows = _rows(await _send(ctx, "POST", "/13f-sector-weights", json=body), "/13f-sector-weights")
+    note = None
+    if not rows:
+        note = (f"No sector weights for {', '.join(manager_types)} with a portfolio of at least "
+                f"${min_portfolio_value:,}. That is a valid answer, not an error: check the types against "
+                "list_options(\"institutional_investor_types\"), lower min_portfolio_value, or drop the sectors "
+                "filter.")
+    return SectorWeightsResult(
+        manager_type=manager_types, sectors=sector_list, min_portfolio_value=min_portfolio_value, limit=limit,
+        count=len(rows), rows=rows, note=note,
+    )

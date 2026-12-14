@@ -73,6 +73,44 @@ class OwnershipByManagerTypeResult(BaseModel):
     note: Optional[str] = Field(None, description="Set only when no rows came back: what an empty result can mean.")
 
 
+class SectorWeightsRow(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    date: Optional[str] = Field(None, description="Quarter end (YYYY-MM-DD). Quote it with the weight.")
+    manager_type: Optional[str] = None
+    sector: Optional[str] = None
+    num_managers: Optional[Number] = Field(None, description="Managers of this type behind the row.")
+    value: Optional[Number] = Field(None, description="Their combined 13F value in the sector, in dollars.")
+    weight_pct: Optional[Number] = Field(
+        None, description="Dollar-weighted sector weight in PERCENT (27.88 = 27.88%): the largest managers drive it."
+    )
+    median_manager_weight_pct: Optional[Number] = Field(
+        None, description="The typical manager's sector weight, in PERCENT (27.88 = 27.88%)."
+    )
+    num_managers_compared: Optional[Number] = Field(
+        None, description="Managers that filed in both quarters: the base of weight_chg_pts."
+    )
+    previous_quarter_weight_pct: Optional[Number] = Field(None, description="In PERCENT. Can be null.")
+    weight_chg_pts: Optional[Number] = Field(
+        None,
+        description="Change in PERCENTAGE POINTS over managers that filed in both quarters, so it can differ "
+                    "slightly from weight_pct minus previous_quarter_weight_pct. Can be null. Not proof of buying "
+                    "or selling: weights also move with prices.",
+    )
+
+
+class SectorWeightsResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    manager_type: list[str] = Field(description="The manager types requested.")
+    sectors: Optional[list[str]] = Field(None, description="The sectors requested; null = all 11.")
+    min_portfolio_value: int = Field(description="Minimum 13F portfolio value of a manager, in dollars.")
+    limit: int = Field(description="Quarters requested.")
+    count: int = Field(description="Rows returned: one per (quarter, manager type, sector).")
+    rows: list[SectorWeightsRow] = Field(description="Newest quarter first.")
+    note: Optional[str] = Field(None, description="Set only when no rows came back: what an empty result can mean.")
+
+
 class CikAllocationRow(BaseModel):
     """The group label arrives under the requested group_by, as `sector` OR `industry`.
 

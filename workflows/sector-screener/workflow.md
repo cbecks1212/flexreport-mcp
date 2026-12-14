@@ -2,7 +2,7 @@
 name: sector-screener
 title: Sector screener: top-down ideas from the macro backdrop
 appendices: sector-map.md
-description: Top-down screen from the macro regime to sectors to stocks. For "which sectors should I overweight?", "what does the macro backdrop favour?", "top-down ideas", "where should I be positioned given rates and inflation?". Reads the macro regime pillar by pillar, scores the 11 sectors on macro fit, price, participation, earnings breadth and valuation, rates them Overweight / Neutral / Underweight, then screens for stocks inside the favoured sectors with the stock-screener's research loop.
+description: Top-down screen from the macro regime to sectors to stocks. For "which sectors should I overweight?", "what does the macro backdrop favour?", "top-down ideas", "where should I be positioned given rates and inflation?". Reads the macro regime pillar by pillar, scores the 11 sectors on macro fit, price, participation, earnings breadth and valuation, rates them Overweight / Neutral / Underweight (with beta and hedge fund positioning as context), then screens for stocks inside the favoured sectors with the stock-screener's research loop.
 ---
 
 # Sector screener
@@ -20,7 +20,7 @@ MACRO REGIME (13 pillars) -> SECTOR SCORECARD (11 sectors) -> TOP 1-3 SECTORS ->
 - **Read the field the row tells you to.** A `non_derived` row's `transform_class` says which fields are its signal: `bp_delta_z` -> `chg_*_bp` + `zscore_2y`; `growth_yoy` -> `yoy_pct`; `level_z_pct` -> `zscore_2y` + `pctile_5y`; `pct_change_z` / `smoothed_pct` -> `chg_*` + `trend`.
 - **Never guess an identifier.** Take `signal_key` only from the keys listed in `get_macro_signals`' `signal_key` description; `fred_lookup` before passing `series_id`.
 - **Macro is a prior, not a verdict.** Appendix A says what a regime *tends* to favour. A sector earns Overweight only when price and earnings confirm it.
-- **Mind the units.** The sector-performance tools return percents (1.25 = +1.25%); in the earnings tools `beat_rate`, `miss_rate`, `median_eps_yoy_change` and `eps_yoy_change` are fractions (0.12 = 12%): multiply by 100 before showing a %. In `get_sector_valuation`, the multiples (`priceTo*`, `evTo*`) are x (18.5 = 18.5x) and the yields (`earningsYield`, `freeCashFlowYield`, `dividendYield`) are fractions (0.05 = 5%): multiply by 100 for a %.
+- **Mind the units.** The sector-performance tools return percents (1.25 = +1.25%); in the earnings tools `beat_rate`, `miss_rate`, `median_eps_yoy_change` and `eps_yoy_change` are fractions (0.12 = 12%): multiply by 100 before showing a %. In `get_sector_valuation`, the multiples (`priceTo*`, `evTo*`) are x (18.5 = 18.5x) and the yields (`earningsYield`, `freeCashFlowYield`, `dividendYield`) are fractions (0.05 = 5%): multiply by 100 for a %. In `get_sector_beta`, `median_beta` is a plain number (1.15), not a %. In `get_13f_sector_weights`, `weight_pct` is a percent (27.88 = 27.88%) and `weight_chg_pts` is percentage points: show them as they are.
 - **Read the `*_pct` price fields.** `get_sector_price_performance` returns its values in the `*_pct` fields (`median_return_1m_pct`, `median_return_3m_pct`, `mcap_weighted_return_3m_pct`, ...). The same fields without `_pct` come back null; a null there is not missing data.
 
 ## 1. Macro regime
@@ -43,6 +43,8 @@ Score all 11 sectors (Basic Materials, Communication Services, Consumer Cyclical
 | Participation | `get_sector_volume_performance(limit=1)` | `one_month_pct`, `three_months_pct`: rising volume behind a move confirms it; a rally on falling volume is suspect |
 | Earnings breadth | `get_earnings_season_cohort_summary(group_by=["sector", "sp_index"], country="US")`, **one call** for all sectors | per sector and per leg: n (`company_count`), beat % (`beat_rate`), median EPS growth (`median_eps_yoy_change`), plus the combined figures (see below) |
 | Valuation | `get_sector_valuation(countries=["US"], ratios=["priceToEarningsRatio", "evToEBITDA", "freeCashFlowYield"])`, **one call** for all sectors (33 rows) | per sector: `median` P/E (x), `median` EV/EBITDA (x), `median` FCF yield (x100 for %), and `n_in_stats` / `n_symbols` for P/E (see below) |
+| Beta | `get_sector_beta(sp_index=true, marketcap_types=["Large-cap"])`, **one call**, one row per sector | per sector: `median_beta`, high / low beta (see below) |
+| Positioning | `get_13f_sector_weights(manager_type=["Hedge Fund", "Mutual Fund Manager"], limit=1)`, **one call** (22 rows) | per sector: hedge fund `weight_pct` and `weight_chg_pts`, mutual fund `weight_pct`, the quarter-end `date`, overweight / underweight (see below) |
 
 **Earnings breadth.** Reading only S&P 500 members misses the breadth beyond the index, so each sector has two legs, and one call returns both for every sector:
 
@@ -79,6 +81,20 @@ Cross-sector gaps are partly structural (Technology usually trades above Energy)
 
 **Optional drill-down, only for a sector you carry into step 3:** `get_sector_valuation(sectors=[<S>], countries=["US"], sp_index=true)` and `get_sector_valuation(sectors=[<S>], countries=["US"], sp_index=false)` show whether the S&P 500 members trade at a premium to the rest of the sector. Do not run it for every sector.
 
+**Beta and Positioning add context only: they never change a rating.**
+
+**Beta.** One call returns one row per sector:
+
+`get_sector_beta(sp_index=true, marketcap_types=["Large-cap"])`
+
+Show each sector's `median_beta` as a plain number (1.15, not a %), labelled **S&P 500 large caps**. Compare it with the **median sector** (the median of `median_beta` across the sectors scored): mark a sector **high beta** above it and **low beta** below it. For an Overweight sector that is also high beta, say the call adds market risk.
+
+**Positioning.** One call returns 22 rows, a Hedge Fund row and a Mutual Fund Manager row for each sector:
+
+`get_13f_sector_weights(manager_type=["Hedge Fund", "Mutual Fund Manager"], limit=1)`
+
+For each sector, show the hedge fund `weight_pct`, its `weight_chg_pts`, the mutual fund `weight_pct`, and the quarter-end `date` (13Fs are filed up to 45 days after it). Weights are percents (27.88 = 27.88%) and `weight_chg_pts` is percentage points; a null `weight_chg_pts` is shown as n/a. Mark hedge funds **overweight** when their `weight_pct` is above the mutual funds' `weight_pct`, otherwise **underweight**. Weights move with prices as well as trades, so **do not call a weight change buying or selling**: say the weight rose or fell. If a sector has no row (or only one of the two), show what came back, leave it unmarked, and name it in **Data gaps**.
+
 **Rate each sector.** Market evidence decides the rating; macro fit only adjusts it. Compare each sector with the **median sector** (the median of that column across the sectors scored):
 
 - **Price leader**: `median_return_3m_pct` **and** `mcap_weighted_return_3m_pct` both above the median sector. **Price laggard**: both below.
@@ -112,7 +128,7 @@ Start with the take, not with process.
 
 1. **One-line macro take** ("Late-cycle easing: curve steepening, credit calm, inflation still above target; favours Financials and Industrials").
 2. **Pillar table**: one row per pillar: regime, key number(s), `as_of`.
-3. **Sector scorecard**: one row per sector scored: macro fit (with its condition, and the prior marked confirmed / not confirmed), price (median vs mcap-weighted, 1m/3m/6m), participation, earnings breadth, valuation, rating. Show both legs in the earnings column, each as beat % / median EPS growth with its n (e.g. "S&P 100% / +29% (n 68); beyond 90% / +29% (n 282)"), plus the combined beat % the rating used, so the user can see when earnings strength is confined to the S&P 500 (e.g. Consumer Defensive: S&P 93% beat, beyond 72%). Add the market-cap drill-down for a carried sector if you ran it. In the valuation column show median P/E, median EV/EBITDA and median FCF yield %, the P/E `n_in_stats` / `n_symbols` (e.g. "P/E 24.1x (n 410/520); EV/EBITDA 16.3x; FCF yield 3.1%"), and the rich / cheap mark; flag an Overweight sector that is also rich as **crowded / priced in**. Add the S&P vs rest valuation drill-down for a carried sector if you ran it. Mark the sectors carried into step 3.
+3. **Sector scorecard**: one row per sector scored: macro fit (with its condition, and the prior marked confirmed / not confirmed), price (median vs mcap-weighted, 1m/3m/6m), participation, earnings breadth, valuation, beta, positioning, rating. Show both legs in the earnings column, each as beat % / median EPS growth with its n (e.g. "S&P 100% / +29% (n 68); beyond 90% / +29% (n 282)"), plus the combined beat % the rating used, so the user can see when earnings strength is confined to the S&P 500 (e.g. Consumer Defensive: S&P 93% beat, beyond 72%). Add the market-cap drill-down for a carried sector if you ran it. In the valuation column show median P/E, median EV/EBITDA and median FCF yield %, the P/E `n_in_stats` / `n_symbols` (e.g. "P/E 24.1x (n 410/520); EV/EBITDA 16.3x; FCF yield 3.1%"), and the rich / cheap mark; flag an Overweight sector that is also rich as **crowded / priced in**. Add the S&P vs rest valuation drill-down for a carried sector if you ran it. In the beta column show `median_beta` labelled S&P 500 large caps and the high / low beta mark (e.g. "1.21 (S&P 500 large caps), high beta"); say when an Overweight sector's call adds market risk. In the positioning column show the hedge fund weight with its change in pts, the mutual fund weight, the over / underweight mark and the quarter-end date (e.g. "HF 27.9% (+1.2 pts) vs MF 24.5%, overweight, as of 2025-06-30"). Beta and positioning never change the rating. Mark the sectors carried into step 3.
 4. **Stock cards** in the stock-screener's card format, ranked, each naming its valuation check (price vs consensus forward EPS) next to the sector's median TTM P/E and its p25-p75 range, labelled forward (the name) vs trailing (the sector).
 5. **Funnel**: pillars read -> sectors scored -> sectors chosen -> pool -> shortlist -> researched, then **Screened out:** one line per dropped name and reason, and the filters you used so the user can rerun or tighten the screen.
-6. **Data gaps**: any gap you hit (e.g. a pillar with no data, a sector with only one earnings leg, a sector whose P/E `n_in_stats` is under half of `n_symbols`, so P/E is not a useful read there and the valuation leans on EV/EBITDA, or on FCF yield if EV/EBITDA is also thin, or, if the fallback ran, that breadth was computed by hand and any cohort call that returned exactly its `limit` rows and was truncated: name the sector and the leg).
+6. **Data gaps**: any gap you hit (e.g. a pillar with no data, a sector with only one earnings leg, a sector with no positioning row, a sector whose P/E `n_in_stats` is under half of `n_symbols`, so P/E is not a useful read there and the valuation leans on EV/EBITDA, or on FCF yield if EV/EBITDA is also thin, or, if the fallback ran, that breadth was computed by hand and any cohort call that returned exactly its `limit` rows and was truncated: name the sector and the leg).
