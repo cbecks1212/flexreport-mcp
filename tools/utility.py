@@ -174,8 +174,9 @@ async def list_options(
     - "sectors"                      -> valid `sector` filter values
     - "institutional_investor_types" -> investor CATEGORIES (not managers) — the
                                         `manager_type` values for
-                                        "institutional_managers" and
-                                        get_13f_ownership_by_manager_type
+                                        "institutional_managers",
+                                        get_13f_ownership_by_manager_type and
+                                        get_13f_sector_weights
     - "countries"                    -> covered countries
     - "fiscal_quarter"               -> the most recent fiscal quarter being reported
     - "market_cap"                   -> valid `market_cap` buckets (Small-cap,
