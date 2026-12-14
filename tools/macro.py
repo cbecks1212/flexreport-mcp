@@ -13,8 +13,6 @@ from core import mcp, _send
 from schemas.macro import (
     FredLookupResult,
     FredSeriesDataResult,
-    MacroDerivedLookupResult,
-    MacroDerivedResult,
     MacroSignalsResult,
 )
 from tools.ir_documents import _payload
@@ -31,6 +29,12 @@ PillarsRequired = Annotated[
 ]
 
 _DATE_PATTERN = r"^\d{4}-\d{2}-\d{2}$"
+
+# The derived signals get_macro_signals(signal_key=[...]) accepts (the lookup endpoint is going away).
+SIGNAL_KEYS = (
+    "breakeven_10y", "credit_spread_baa_aaa", "credit_spread_baa_ust", "dollar_index", "financial_conditions",
+    "jobless_claims", "policy_uncertainty", "real_10y", "real_fed_funds", "term_spread_10y_ff", "vix_level",
+)
 
 
 def _checked(resp: Any, path: str, hint: str) -> Any:
@@ -67,20 +71,40 @@ async def get_macro_signals(
     pillar: PillarsRequired,
     series_id: Annotated[
         Optional[list[str]],
-        Field(description="Only these FRED series IDs, e.g. [\"DGS10\"]. Look them up with fred_lookup first."),
+        Field(description="Only these FRED series IDs in non_derived, e.g. [\"DGS10\"]. Look them up with "
+                          "fred_lookup first. Does not filter derived."),
     ] = None,
-    limit: Annotated[int, Field(description="Rows to return (1-250, default 100).", ge=1, le=250)] = 100,
+    signal_key: Annotated[
+        Optional[list[str]],
+        Field(description="Only these derived signals in derived; does not filter non_derived. One or more of: "
+                          + ", ".join(SIGNAL_KEYS) + ". Omit for every derived signal in the pillars."),
+    ] = None,
+    limit: Annotated[
+        int, Field(description="non_derived rows to return (1-250, default 100). derived is never cut.", ge=1, le=250)
+    ] = 100,
 ) -> MacroSignalsResult:
-    """The latest reading of each live FRED macro series in the given pillars, with its recent changes and where it sits against its own history. Use it for questions like "are real rates rising", "how tight is labor", "what are credit spreads doing".
+    """The one call for a 360-degree view of macro conditions in the given pillars: Flexreport's derived signals for the regime, plus the latest reading of each live FRED series for the evidence. Use it for "what does the macro backdrop look like", "what regime are we in", "are real rates rising", "how tight is labor", "what are credit spreads doing".
 
-    pillar is required (at least one). series_id narrows to named FRED series: get the IDs
-    from fred_lookup first, never guess them. Rows are fred_macro_signals rows: the latest
-    reading per LIVE series only, most popular series first.
+    pillar is required (at least one; pass all 13 for the whole backdrop). series_id
+    narrows non_derived to named FRED series: get the IDs from fred_lookup first, never
+    guess them. signal_key narrows derived to named signals (keys listed on the parameter).
+    limit caps non_derived only.
 
-    Returns {"filters", "count", "rows", "note"}, one row per series. A row is {series_id,
-    title, pillar, value_type, transform_class, units, native_freq, is_live, days_stale,
-    as_of, level, chg_1m, chg_3m, chg_6m, chg_12m, chg_1m_bp, chg_3m_bp, chg_12m_bp,
-    yoy_pct, qoq_pct, zscore_2y, pctile_5y, trend}.
+    Returns {"filters", "derived", "non_derived", "note"}.
+
+    READ derived FIRST, for the regime: spreads, real rates, breakevens, volatility. A row
+    is {signal_key, label, pillar, as_of, value, chg_1m, chg_3m, zscore_2y, regime,
+    last_updated}.
+    - Lead with regime, then back it with value, chg_1m / chg_3m and zscore_2y. regime can
+      be null: then describe the state from value and zscore_2y.
+    - as_of is the date the signal was calculated, not today; its inputs can be older.
+    - Where a derived signal and its FRED series disagree on a change, quote the FRED series.
+
+    THEN READ non_derived, for the evidence: growth, jobs, inflation, housing, commodities.
+    One row per LIVE series, most popular first: {series_id, title, pillar, value_type,
+    transform_class, units, native_freq, is_live, days_stale, as_of, level, chg_1m, chg_3m,
+    chg_6m, chg_12m, chg_1m_bp, chg_3m_bp, chg_12m_bp, yoy_pct, qoq_pct, zscore_2y,
+    pctile_5y, trend}.
     READ THE FIELDS THAT MATCH transform_class; the others may be filled but are not the
     signal for that series:
     - bp_delta_z -> chg_*_bp (change in basis points) + zscore_2y.
@@ -91,97 +115,53 @@ async def get_macro_signals(
     - as_of is the date of the reading, not today. Quote it ("10y at 4.21% as of
       2025-06-13"); monthly and quarterly series can be weeks old (days_stale).
 
-    FLOW: get_macro_derived for each pillar's regime first, then this for the series behind
-    it; get_fred_series_data(series_id) for one series' history.
+    Do not rest a conclusion on derived alone: it has only a handful of signals and none
+    for growth, housing or commodities. Back each regime call with the non_derived series.
 
-    An empty result is a valid answer, not an error: `note` is set only then. A 422 means a
-    filter failed validation. A 401 means the sign-in expired (your MCP client re-runs
-    OAuth). A 429 means the rate limit or the plan quota was hit. Requires auth (your MCP
-    client attaches the OAuth bearer automatically); counts toward plan quota.
+    FLOW: this once with every pillar for the whole picture, then again with fewer pillars
+    or series_id to go deeper; get_fred_series_data(series_id) for one series' history.
+
+    An empty result is a valid answer, not an error: `note` is set only when derived and
+    non_derived are both empty. A 422 means a filter failed validation. A 401 means the
+    sign-in expired (your MCP client re-runs OAuth). A 429 means the rate limit or the plan
+    quota was hit. Requires auth (your MCP client attaches the OAuth bearer automatically);
+    counts toward plan quota.
     """
     body: dict[str, Any] = {"pillar": list(dict.fromkeys(pillar))}
     ids = [s.strip().upper() for s in series_id or [] if s.strip()]
     if ids:
         body["series_id"] = list(dict.fromkeys(ids))
-    body["limit"] = limit
-    rows = _macro_rows(
-        await _send(ctx, "POST", "/fred-macro-signals", json=body),
-        "/fred-macro-signals",
-        "check pillar (exact pillar names), series_id (IDs from fred_lookup) and limit (1-250).",
-    )
-    note = _empty_note("live macro series", body) if not rows else None
-    return MacroSignalsResult(filters=body, count=len(rows), rows=rows, note=note)
-
-
-@mcp.tool(annotations=ToolAnnotations(title="Get Derived Macro Signals", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
-async def get_macro_derived(
-    ctx: Context,
-    pillar: PillarsRequired,
-    signal_key: Annotated[
-        Optional[list[str]],
-        Field(description="Only these derived signals. Take the keys from list_macro_derived_signals; never guess them."),
-    ] = None,
-    limit: Annotated[int, Field(description="Rows to return (1-100, default 50).", ge=1, le=100)] = 50,
-) -> MacroDerivedResult:
-    """Flexreport's derived macro signals (composites and spreads built from FRED series), one row per signal, each with a human-readable regime label. The quickest read of the macro backdrop, pillar by pillar: "what regime are we in", "what does the macro backdrop look like".
-
-    pillar is required (at least one; pass all 13 for the whole backdrop). signal_key
-    narrows to named signals: call list_macro_derived_signals first for the keys.
-
-    Returns {"filters", "count", "rows", "note"}. A row is {signal_key, label, pillar,
-    as_of, value, chg_1m, chg_3m, zscore_2y, regime, last_updated}.
-    - regime is the human-readable label for the signal's current state. Lead with it, then
-      back it with value, chg_1m / chg_3m and zscore_2y.
-    - as_of is the date of the reading, not today: quote it. last_updated is when
-      Flexreport last computed the signal.
-
-    FLOW: this first, then get_macro_signals(pillar=[...]) for the FRED series behind a
-    pillar worth a closer look.
-
-    An empty result is a valid answer, not an error: `note` is set only then. A 422 means a
-    filter failed validation. A 401 means the sign-in expired (your MCP client re-runs
-    OAuth). A 429 means the rate limit or the plan quota was hit. Requires auth (your MCP
-    client attaches the OAuth bearer automatically); counts toward plan quota.
-    """
-    body: dict[str, Any] = {"pillar": list(dict.fromkeys(pillar))}
     keys = [k.strip() for k in signal_key or [] if k.strip()]
     if keys:
         body["signal_key"] = list(dict.fromkeys(keys))
     body["limit"] = limit
-    rows = _macro_rows(
-        await _send(ctx, "POST", "/fred-macro-derived", json=body),
-        "/fred-macro-derived",
-        "check pillar (exact pillar names), signal_key (keys from list_macro_derived_signals) and limit (1-100).",
+    data = _checked(
+        await _send(ctx, "POST", "/fred-macro-signals", json=body),
+        "/fred-macro-signals",
+        "check pillar (exact pillar names), series_id (IDs from fred_lookup), signal_key (keys listed on the "
+        "parameter) and limit (1-250).",
     )
-    note = _empty_note("derived macro signals", body) if not rows else None
-    return MacroDerivedResult(filters=body, count=len(rows), rows=rows, note=note)
-
-
-@mcp.tool(annotations=ToolAnnotations(title="List Derived Macro Signals", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
-async def list_macro_derived_signals(
-    ctx: Context,
-    query: Annotated[
-        Optional[str],
-        Field(description="Text to match against signal keys and labels, e.g. \"curve\". Omit for the full list."),
-    ] = None,
-) -> MacroDerivedLookupResult:
-    """The catalogue of Flexreport's derived macro signals: {signal_key, label, pillar} per signal. Call it before passing signal_key to get_macro_derived; never guess a key.
-
-    Returns {"query", "count", "rows", "note"}. `note` is set only when nothing matched:
-    drop or shorten the query. Public: no auth required, no quota.
-    """
-    text = query.strip() if query and query.strip() else None
-    rows = _macro_rows(
-        await _send(ctx, "GET", "/fred-macro-derived-lookup", params={"query": text} if text else None,
-                    require_auth=False),
-        "/fred-macro-derived-lookup",
-        "check query (plain text).",
-    )
-    note = None
-    if not rows:
-        note = (f"No derived macro signal matched {json.dumps(text)}. Shorten or drop the query to list them all."
-                if text else "No derived macro signals are published yet.")
-    return MacroDerivedLookupResult(query=text, count=len(rows), rows=rows, note=note)
+    if isinstance(data, list):
+        # The API before FR-044 returns only the FRED rows (and ignores signal_key): fetch derived separately.
+        # Drop this branch once /fred-macro-signals returns {"non_derived", "derived"}.
+        non_derived = data
+        derived_body: dict[str, Any] = {"pillar": body["pillar"]}
+        if "signal_key" in body:
+            derived_body["signal_key"] = body["signal_key"]
+        derived = _macro_rows(
+            await _send(ctx, "POST", "/fred-macro-derived", json=derived_body),
+            "/fred-macro-derived",
+            "check pillar (exact pillar names) and signal_key (keys listed on the parameter).",
+        )
+    elif isinstance(data, dict) and ("non_derived" in data or "derived" in data):
+        non_derived = data.get("non_derived") or []
+        derived = data.get("derived") or []
+        if not isinstance(non_derived, list) or not isinstance(derived, list):
+            raise ToolError(f"Unexpected /fred-macro-signals response: {str(data)[:500]}")
+    else:
+        raise ToolError(f"Unexpected /fred-macro-signals response: {str(data)[:500]}")
+    note = _empty_note("live macro series or derived signals", body) if not (derived or non_derived) else None
+    return MacroSignalsResult(filters=body, derived=derived, non_derived=non_derived, note=note)
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Look Up FRED Series", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
@@ -197,8 +177,8 @@ async def fred_lookup(
 
     Returns {"filters", "count", "rows", "note"}. A row is {series_id, title, frequency,
     units, seasonal_adjustment, popularity, observation_start, observation_end, pillar,
-    is_live}. Only is_live series appear in get_macro_signals; get_fred_series_data reads
-    any of them.
+    is_live}. Only is_live series appear in get_macro_signals (its non_derived rows);
+    get_fred_series_data reads any of them.
 
     An empty result is a valid answer, not an error: `note` is set only then. A 401 means
     the sign-in expired (your MCP client re-runs OAuth). A 429 means the rate limit or the
@@ -232,7 +212,7 @@ async def get_fred_series_data(
         Optional[str], Field(description="Inclusive end date, YYYY-MM-DD. Omit for the latest observation.", pattern=_DATE_PATTERN)
     ] = None,
 ) -> FredSeriesDataResult:
-    """One FRED series' history: its metadata plus dated observations. Use it to chart a series or to see how a reading in get_macro_signals got there.
+    """One FRED series' history: its metadata plus dated observations. Use it to chart a series or to see how a get_macro_signals reading (a non_derived row, or the FRED input behind a derived signal) got there.
 
     Get series_id from fred_lookup first; never guess it. Pass start_date / end_date to keep
     the payload small: a daily series over its whole life is thousands of rows.
