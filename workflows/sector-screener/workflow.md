@@ -7,7 +7,7 @@ description: Top-down screen from the macro regime to sectors to stocks. For "wh
 
 # Sector screener
 
-Go top-down: read the macro regime, decide which sectors it favours and whether the market agrees, then look for stocks inside those sectors. The Flexreport Finance MCP server supplies the tools (called by their bare names here; your client prefixes them, e.g. `mcp__flexreport__get_macro_derived`). This workflow supplies the order and the decision rules. **Appendix A** maps macro conditions to the sectors they tend to favour or hurt.
+Go top-down: read the macro regime, decide which sectors it favours and whether the market agrees, then look for stocks inside those sectors. The Flexreport Finance MCP server supplies the tools (called by their bare names here; your client prefixes them, e.g. `mcp__flexreport__get_macro_signals`). This workflow supplies the order and the decision rules. **Appendix A** maps macro conditions to the sectors they tend to favour or hurt.
 
 ```
 MACRO REGIME (13 pillars) -> SECTOR SCORECARD (11 sectors) -> TOP 1-3 SECTORS -> STOCKS (<=5 researched) -> OUTPUT
@@ -16,17 +16,17 @@ MACRO REGIME (13 pillars) -> SECTOR SCORECARD (11 sectors) -> TOP 1-3 SECTORS ->
 ## Ground rules
 
 - **Use only Flexreport.** Do not fill gaps with web search. Name the gap instead: "no derived signal for fiscal".
-- **Date every macro number.** Each macro row carries `as_of`, the date of the reading, not today. Quote it; monthly and quarterly series can be weeks old.
-- **Read the field the row tells you to.** A `get_macro_signals` row's `transform_class` says which fields are its signal: `bp_delta_z` -> `chg_*_bp` + `zscore_2y`; `growth_yoy` -> `yoy_pct`; `level_z_pct` -> `zscore_2y` + `pctile_5y`; `pct_change_z` / `smoothed_pct` -> `chg_*` + `trend`.
-- **Never guess an identifier.** `list_macro_derived_signals` before passing `signal_key`; `fred_lookup` before passing `series_id`.
+- **Date every macro number.** Each macro row carries `as_of`, the date of the reading, not today. Quote it; monthly and quarterly series can be weeks old. For a `derived` row, `as_of` is the date the signal was calculated, and its inputs can be older.
+- **Read the field the row tells you to.** A `non_derived` row's `transform_class` says which fields are its signal: `bp_delta_z` -> `chg_*_bp` + `zscore_2y`; `growth_yoy` -> `yoy_pct`; `level_z_pct` -> `zscore_2y` + `pctile_5y`; `pct_change_z` / `smoothed_pct` -> `chg_*` + `trend`.
+- **Never guess an identifier.** Take `signal_key` only from the keys listed in `get_macro_signals`' `signal_key` description; `fred_lookup` before passing `series_id`.
 - **Macro is a prior, not a verdict.** Appendix A says what a regime *tends* to favour. A sector earns Overweight only when price and earnings confirm it.
 - **Mind the units.** The sector-performance tools return percents (1.25 = +1.25%); in the earnings tools `beat_rate`, `miss_rate`, `median_eps_yoy_change` and `eps_yoy_change` are fractions (0.12 = 12%): multiply by 100 before showing a %. In `get_sector_valuation`, the multiples (`priceTo*`, `evTo*`) are x (18.5 = 18.5x) and the yields (`earningsYield`, `freeCashFlowYield`, `dividendYield`) are fractions (0.05 = 5%): multiply by 100 for a %.
 - **Read the `*_pct` price fields.** `get_sector_price_performance` returns its values in the `*_pct` fields (`median_return_1m_pct`, `median_return_3m_pct`, `mcap_weighted_return_3m_pct`, ...). The same fields without `_pct` come back null; a null there is not missing data.
 
 ## 1. Macro regime
 
-1. Call `get_macro_derived` with **all 13 pillars**: `pillar=["commodities", "credit_risk", "equity", "financial_conditions", "fiscal", "growth_activity", "inflation", "labor", "money_liquidity", "other", "rates_curve", "usd_fx", "volatility_uncertainty"]`. Lead with each row's `regime` label, backed by `value`, `chg_1m` / `chg_3m` and `zscore_2y`.
-2. Call `get_macro_signals(pillar=[...])` for **only the pillars the brief touches** (e.g. "rates and inflation" -> `["rates_curve", "inflation"]`), plus any pillar whose derived regime looks like it is turning (a large `chg_3m` or a `zscore_2y` beyond ±1.5). Read each row by its `transform_class`.
+1. Call `get_macro_signals` **once** with **all 13 pillars** and the default `limit`: `pillar=["commodities", "credit_risk", "equity", "financial_conditions", "fiscal", "growth_activity", "inflation", "labor", "money_liquidity", "other", "rates_curve", "usd_fx", "volatility_uncertainty"]`. Read `derived` first for the regime (spreads, real rates, breakevens, volatility): lead with each row's `regime` label, backed by `value`, `chg_1m` / `chg_3m` and `zscore_2y` (`regime` can be null; then describe the state from those numbers). Then read `non_derived` for the evidence (growth, jobs, inflation, housing, commodities), each row by its `transform_class`. `derived` has no signals for growth, housing or commodities, so do not rest a conclusion on it alone. Where a derived signal and its FRED series disagree on a change, quote the FRED series.
+2. Then make a narrower `get_macro_signals(pillar=[...])` call **only for the pillars the brief touches** (e.g. "rates and inflation" -> `["rates_curve", "inflation"]`). With fewer pillars, `limit` leaves room for more of their series. Skip this call when the brief names no pillar.
 3. Summarise **each pillar in one line**: the regime, the one or two numbers behind it, the `as_of` date, and the direction ("rates_curve: steepening, 2s10s +38bp over 3m, z 1.4, as of 2025-06-13"). Say "no data" for a pillar with no rows rather than inferring one.
 4. From those lines, name the conditions in Appendix A that hold now (e.g. "curve steepening", "credit widening"). These set each sector's macro fit in step 2.
 

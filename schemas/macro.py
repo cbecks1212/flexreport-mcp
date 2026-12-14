@@ -46,60 +46,53 @@ class MacroSignalRow(BaseModel):
     trend: Optional[Any] = Field(None, description="Direction of the recent move, as the backend labels it.")
 
 
-class MacroSignalsResult(BaseModel):
-    model_config = ConfigDict(extra="allow")
-
-    filters: dict[str, Any] = Field(description="The request body sent to the backend (unset filters omitted).")
-    count: int = Field(description="Rows returned, one per live series.")
-    rows: list[MacroSignalRow]
-    note: Optional[str] = Field(None, description=_NOTE)
+_DERIVED_CHG = ("Change in value over {w}. Where it disagrees with the change on the signal's FRED series "
+                "(in non_derived), quote the FRED series.")
 
 
 class MacroDerivedRow(BaseModel):
     model_config = ConfigDict(extra="allow")
 
-    signal_key: Optional[str] = Field(None, description="Key accepted by get_macro_derived(signal_key=[...]).")
+    signal_key: Optional[str] = Field(None, description="Key accepted by get_macro_signals(signal_key=[...]).")
     label: Optional[str] = Field(None, description="Human-readable name of the signal.")
     pillar: Optional[str] = None
-    as_of: Optional[str] = Field(None, description=_AS_OF)
+    as_of: Optional[str] = Field(
+        None,
+        description="Date the signal was calculated (not today): quote it. The FRED inputs behind it can be older; "
+                    "their own as_of is on the non_derived rows.",
+    )
     value: Optional[float] = Field(None, description="The signal's latest value.")
-    chg_1m: Optional[float] = Field(None, description="Change in value over 1 month.")
-    chg_3m: Optional[float] = Field(None, description="Change in value over 3 months.")
+    chg_1m: Optional[float] = Field(None, description=_DERIVED_CHG.format(w="1 month"))
+    chg_3m: Optional[float] = Field(None, description=_DERIVED_CHG.format(w="3 months"))
     zscore_2y: Optional[float] = Field(None, description="Z-score of the latest value against the last 2 years.")
-    regime: Optional[str] = Field(None, description="Human-readable label for the signal's current state.")
+    regime: Optional[str] = Field(
+        None,
+        description="Human-readable label for the signal's current state. Can be null: then describe the state "
+                    "from value, chg_1m / chg_3m and zscore_2y.",
+    )
     last_updated: Optional[str] = Field(None, description="When Flexreport last computed the signal.")
 
 
-class MacroDerivedResult(BaseModel):
+class MacroSignalsResult(BaseModel):
     model_config = ConfigDict(extra="allow")
 
-    filters: dict[str, Any] = Field(description="The request body sent to the backend (unset filters omitted).")
-    count: int = Field(description="Rows returned, one per derived signal.")
-    rows: list[MacroDerivedRow]
-    note: Optional[str] = Field(None, description=_NOTE)
-
-
-class MacroDerivedLookupRow(BaseModel):
-    model_config = ConfigDict(extra="allow")
-
-    signal_key: Optional[str] = Field(None, description="Key accepted by get_macro_derived(signal_key=[...]).")
-    label: Optional[str] = None
-    pillar: Optional[str] = None
-
-
-class MacroDerivedLookupResult(BaseModel):
-    model_config = ConfigDict(extra="allow")
-
-    query: Optional[str] = Field(None, description="The search text sent (null = the full list).")
-    count: int
-    rows: list[MacroDerivedLookupRow]
-    note: Optional[str] = Field(None, description=_NOTE)
+    filters: dict[str, Any] = Field(description="The request body sent to /fred-macro-signals (unset filters omitted).")
+    derived: list[MacroDerivedRow] = Field(
+        description="Read first, for the regime: one row per derived signal (spreads, real rates, breakevens, "
+                    "volatility). Filtered by signal_key only; not capped by limit. Never the whole picture on its own.",
+    )
+    non_derived: list[MacroSignalRow] = Field(
+        description="Then the evidence: one row per live FRED series (growth, jobs, inflation, housing, "
+                    "commodities, ...), most popular first. Filtered by series_id only; capped by limit.",
+    )
+    note: Optional[str] = Field(None, description="Set only when derived and non_derived are both empty: an empty "
+                                                  "result is a valid answer.")
 
 
 class FredLookupRow(BaseModel):
     model_config = ConfigDict(extra="allow")
 
-    series_id: Optional[str] = Field(None, description="FRED series ID: the value get_macro_signals / get_fred_series_data take.")
+    series_id: Optional[str] = Field(None, description="FRED series ID: the value get_macro_signals(series_id=[...]) / get_fred_series_data take.")
     title: Optional[str] = None
     frequency: Optional[str] = None
     units: Optional[str] = None
@@ -108,7 +101,7 @@ class FredLookupRow(BaseModel):
     observation_start: Optional[str] = None
     observation_end: Optional[str] = None
     pillar: Optional[str] = None
-    is_live: Optional[bool] = Field(None, description="Only live series appear in get_macro_signals.")
+    is_live: Optional[bool] = Field(None, description="Only live series appear in get_macro_signals' non_derived.")
 
 
 class FredLookupResult(BaseModel):
