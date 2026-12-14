@@ -98,3 +98,22 @@ class SectorValuationResult(BaseModel):
     count: int = Field(description="Rows returned, one per (sector, ratio).")
     rows: list[SectorValuationRow]
     note: Optional[str] = Field(None, description="Set only when no rows came back: an empty result is a valid answer.")
+
+
+class SectorBetaRow(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    sector: Optional[str] = None
+    sp_index: Optional[bool] = Field(None, description="True = S&P 500 members, false = companies outside the S&P 500.")
+    marketcap_type: Optional[str] = Field(None, description="Micro-cap | Small-cap | Medium-cap | Large-cap | Mega-cap; can be null.")
+    median_beta: Optional[float] = Field(None, description="Median beta vs the S&P 500 over the trailing 252 trading days. A plain "
+                                                           "number, NOT a percent: 1.0 moves with the S&P 500, above 1 more, below 1 less.")
+
+
+class SectorBetaResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    filters: dict[str, Any] = Field(description="The request body sent to the backend (unset filters omitted).")
+    count: int = Field(description="Rows returned, one per (sector, sp_index, marketcap_type).")
+    rows: list[SectorBetaRow]
+    note: Optional[str] = Field(None, description="Set only when no rows came back: an empty result is a valid answer.")

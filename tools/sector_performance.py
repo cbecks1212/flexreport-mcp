@@ -11,6 +11,7 @@ from pydantic import Field
 
 from core import mcp, _send
 from schemas.sector_performance import (
+    SectorBetaResult,
     SectorPricePerformanceResult,
     SectorValuationResult,
     SectorVolumePerformanceResult,
@@ -225,3 +226,57 @@ async def get_sector_valuation(
     )
     note = _empty_note("sector valuation rows", body) if not rows else None
     return SectorValuationResult(filters=body, count=len(rows), rows=rows, note=note)
+
+
+@mcp.tool(annotations=ToolAnnotations(title="Get Sector Beta", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+async def get_sector_beta(
+    ctx: Context,
+    sectors: SectorsFilter = None,
+    sp_index: SpIndexFilter = None,
+    marketcap_types: Annotated[
+        Optional[list[MarketCapType]],
+        Field(description="Only these market-cap buckets, e.g. [\"Small-cap\", \"Large-cap\"]. Omit for all five."),
+    ] = None,
+) -> SectorBetaResult:
+    """Median beta vs the S&P 500 by sector, S&P 500 membership and market-cap bucket. Use it for questions like "which sectors are most sensitive to the market?" or "is small-cap Tech higher beta than large-cap?".
+
+    Every filter is optional; filters given together are ANDed. sp_index=true covers only
+    S&P 500 members, false only companies outside the S&P 500, and leaving it out covers
+    both. Unset filters are left out of the request.
+
+    Returns {"filters", "count", "rows", "note"}, one row per (sector, sp_index,
+    marketcap_type). A row is {sector, sp_index, marketcap_type, median_beta}.
+    - Beta is a plain number, NOT a percent: 1.0 moves with the S&P 500, above 1 moves more
+      than the market, below 1 moves less. Do not multiply by 100.
+    - Beta is measured over the trailing 252 trading days.
+
+    Limits:
+    - US common stocks only. Companies with under 252 days of returns are not covered.
+    - Rows carry no company count, and some combinations hold only 1-4 companies (e.g. S&P
+      500 Medium-cap), so do not draw conclusions from a single odd row.
+    - Do not average the medians into one sector figure; a median of medians is not the
+      sector's median. Compare rows as they are, or filter to the slice you need.
+    - marketcap_type can be null.
+
+    FLOW: pair with get_sector_price_performance to see whether a sector's move is more than
+    its beta explains.
+
+    An empty result is a valid answer, not an error: `note` is set only then. A 422 means a
+    filter failed validation. A 401 means the sign-in expired (your MCP client re-runs
+    OAuth). A 429 means the rate limit or the plan quota was hit. Requires auth (your MCP
+    client attaches the OAuth bearer automatically); counts toward plan quota.
+    """
+    body: dict[str, Any] = {}
+    if sectors:
+        body["sectors"] = list(dict.fromkeys(sectors))
+    if sp_index is not None:  # False is a real filter (outside the S&P 500), so test for None
+        body["sp_index"] = sp_index
+    if marketcap_types:
+        body["marketcap_types"] = list(dict.fromkeys(marketcap_types))
+    rows = _sector_rows(
+        await _send(ctx, "POST", "/sector-beta", json=body),
+        "/sector-beta",
+        "check sectors and marketcap_types (exact enum values) and sp_index (a boolean).",
+    )
+    note = _empty_note("sector beta rows", body) if not rows else None
+    return SectorBetaResult(filters=body, count=len(rows), rows=rows, note=note)
