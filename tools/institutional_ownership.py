@@ -9,6 +9,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from core import mcp, _send, _ok
+from schemas.api_options import Sector as _ApiSector
 from schemas.institutional_ownership import (
     CikAllocationResult,
     OwnershipByManagerTypeResult,
@@ -19,13 +20,8 @@ from schemas.institutional_ownership import (
 
 PositionStatus = Literal["NEW", "CLOSED", "INCREASED", "DECREASED", "UNCHANGED"]
 
-# Same values as tools.earnings_season.Sector. Not imported from there: this module is
-# imported first, and importing that one here would register its tools (and
-# ir_documents') ahead of these, changing the advertised tool order.
-Sector = Literal[
-    "Basic Materials", "Communication Services", "Consumer Cyclical", "Consumer Defensive", "Energy",
-    "Financial Services", "Healthcare", "Industrials", "Real Estate", "Technology", "Utilities",
-]
+# Loaded from the API at startup (FR-049), like tools.earnings_season.Sector.
+Sector = _ApiSector
 
 # Without a limit, industry is ~860-1,000 rows and 300 KB against ~77 rows and 25 KB for
 # sector. Prior-quarter weights are still calculated when the limit is low.

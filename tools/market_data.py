@@ -11,6 +11,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from core import mcp, _send, _ok
+from schemas.api_options import MarketCap, Sector
 from schemas.market_data import (
     AftermarketResult,
     EarningsAnnouncementsResult,
@@ -22,13 +23,9 @@ from schemas.market_data import (
     TechnicalSnapshotResult,
 )
 
-# Same values as Sector / MarketCapType in tools/earnings_season.py. Not imported from there:
-# importing that module here would register its tools ahead of their place in tools/__init__.
-_Sector = Literal[
-    "Basic Materials", "Communication Services", "Consumer Cyclical", "Consumer Defensive", "Energy",
-    "Financial Services", "Healthcare", "Industrials", "Real Estate", "Technology", "Utilities",
-]
-_MarketCapType = Literal["Micro-cap", "Small-cap", "Medium-cap", "Large-cap", "Mega-cap"]
+# Loaded from the API at startup (FR-049), like Sector / MarketCapType in tools/earnings_season.py.
+_Sector = Sector
+_MarketCapType = MarketCap
 SnapshotIndicator = Literal[
     "sma", "ema", "rsi", "macd", "bollinger_bands", "adx", "atr", "obv",
     "stoch", "mfi", "cci", "mom", "roc", "willr", "sar", "aroon",
