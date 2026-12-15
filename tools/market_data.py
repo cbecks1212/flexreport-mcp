@@ -11,6 +11,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from core import mcp, _send, _ok
+from schemas.api_options import MarketCap, Sector
 from schemas.market_data import (
     AftermarketResult,
     EarningsAnnouncementsResult,
@@ -22,13 +23,9 @@ from schemas.market_data import (
     TechnicalSnapshotResult,
 )
 
-# Same values as Sector / MarketCapType in tools/earnings_season.py. Not imported from there:
-# importing that module here would register its tools ahead of their place in tools/__init__.
-_Sector = Literal[
-    "Basic Materials", "Communication Services", "Consumer Cyclical", "Consumer Defensive", "Energy",
-    "Financial Services", "Healthcare", "Industrials", "Real Estate", "Technology", "Utilities",
-]
-_MarketCapType = Literal["Micro-cap", "Small-cap", "Medium-cap", "Large-cap", "Mega-cap"]
+# Loaded from the API at startup (schemas/api_options.py, FR-048).
+_Sector = Sector
+_MarketCapType = MarketCap
 SnapshotIndicator = Literal[
     "sma", "ema", "rsi", "macd", "bollinger_bands", "adx", "atr", "obv",
     "stoch", "mfi", "cci", "mom", "roc", "willr", "sar", "aroon",
@@ -77,11 +74,11 @@ async def get_technical_snapshot(
     ] = None,
     sectors: Annotated[
         Optional[list[_Sector]],
-        Field(description="Only these sectors, e.g. [\"Technology\", \"Energy\"]. Omit for all 11."),
+        Field(description="Only these sectors, from list_options(\"sectors\"). Omit for all."),
     ] = None,
     marketcap_types: Annotated[
         Optional[list[_MarketCapType]],
-        Field(description="Only these market-cap buckets, e.g. [\"Large-cap\", \"Mega-cap\"]. Omit for all five."),
+        Field(description="Only these market-cap buckets, from list_options(\"market_cap\"). Omit for all."),
     ] = None,
     sp_index: Annotated[
         Optional[bool],
@@ -351,7 +348,7 @@ async def list_earnings_announcements(
     sector: Annotated[Optional[list[str]], Field(description="Sector values from list_options(\"sectors\").")] = None,
     market_cap: Annotated[
         Optional[list[str]],
-        Field(description="Market-cap buckets: \"Small-cap\", \"Medium-cap\", \"Large-cap\", \"Mega-cap\"."),
+        Field(description="Market-cap buckets from list_options(\"market_cap\")."),
     ] = None,
 ) -> EarningsAnnouncementsResult:
     """List scheduled earnings announcements within a date window, Flexreport names only.

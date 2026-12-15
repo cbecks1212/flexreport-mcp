@@ -9,6 +9,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from core import mcp, _send, _ok
+from schemas.api_options import Sector
 from schemas.institutional_ownership import (
     CikAllocationResult,
     OwnershipByManagerTypeResult,
@@ -18,14 +19,6 @@ from schemas.institutional_ownership import (
 
 
 PositionStatus = Literal["NEW", "CLOSED", "INCREASED", "DECREASED", "UNCHANGED"]
-
-# Same values as tools.earnings_season.Sector. Not imported from there: this module is
-# imported first, and importing that one here would register its tools (and
-# ir_documents') ahead of these, changing the advertised tool order.
-Sector = Literal[
-    "Basic Materials", "Communication Services", "Consumer Cyclical", "Consumer Defensive", "Energy",
-    "Financial Services", "Healthcare", "Industrials", "Real Estate", "Technology", "Utilities",
-]
 
 # Without a limit, industry is ~860-1,000 rows and 300 KB against ~77 rows and 25 KB for
 # sector. Prior-quarter weights are still calculated when the limit is low.
@@ -209,7 +202,7 @@ async def get_13f_sector_weights(
     ] = ["Hedge Fund"],
     sectors: Annotated[
         Optional[list[Sector]],
-        Field(description="Only these sectors, e.g. [\"Technology\", \"Energy\"]. Omit for all 11."),
+        Field(description="Only these sectors, from list_options(\"sectors\"). Omit for all."),
     ] = None,
     min_portfolio_value: Annotated[
         int,

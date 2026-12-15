@@ -305,9 +305,8 @@ async def list_available_reports(
     ctx: Context,
     event_types: Annotated[
         Optional[list[str]],
-        Field(description="Plan-earning event types to list: eps_update, eps_release, 8k_release, "
-                          "financials_release, ir_publication, transcript_update, biggest_mover, biggest_gainer, "
-                          "biggest_loser, company_update. Any other type is a 422. Omit for every type."),
+        Field(description="Plan-earning event types to list, from list_options(\"event_types\"). A type that "
+                          "earns no report plan is a 422. Omit for every type."),
     ] = None,
     report_date: Annotated[
         Optional[str],
@@ -358,9 +357,9 @@ async def list_available_reports(
     plan sits next to a transcript that just landed. Rank by the EVENT, not by the plan:
       a) FILTER on what published — list_realtime_events for the material types
          (transcript_update, 8k_release, ir_publication, eps_release / eps_update,
-         financials_release) and for the tape (biggest_mover, biggest_loser,
-         biggest_gainer). A symbol on BOTH lists — a filing or call AND a move — is
-         the strongest candidate.
+         financials_release) and for the tape (the market_movement types in
+         list_options("event_types")). A symbol on BOTH lists — a filing or call AND a
+         move — is the strongest candidate.
       b) ANALYZE the content — read the event payloads (what the 8-K discloses, what the
          call said, what the deck guides to) and keep the ones that change something;
          get_event_ontology(event_type=...) says what each type means.

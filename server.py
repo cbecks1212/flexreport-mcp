@@ -10,6 +10,9 @@ Layout:
   core.py            the FastMCP instance, server instructions and `_send`
   tools/<group>.py   the tools, one module per endpoint family (importing the
                      package registers them all)
+  schemas/api_options.py  event types, sectors and market caps, fetched from the
+                     API at startup (before the tools are imported) for the
+                     tool schemas' enums
 """
 
 import os
@@ -17,7 +20,13 @@ import os
 from starlette.responses import PlainTextResponse
 
 from core import mcp
-import tools  # noqa: F401  — registers every @mcp.tool
+from schemas import api_options
+
+# Before `import tools`: the tool schemas are built from these lists. Raises after
+# retrying when the API is unreachable, so the process exits non-zero (FR-048).
+api_options.load()
+
+import tools  # noqa: E402,F401  — registers every @mcp.tool
 
 
 @mcp.custom_route("/health", methods=["GET"])

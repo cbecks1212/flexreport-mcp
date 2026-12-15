@@ -215,7 +215,7 @@ Typical chain: `list_ir_documents` → `get_ir_document_analysis` → `get_ir_do
 | `get_earnings_season_cohort_summary(group_by, sector, sp_index, country, marketcap_type, min_companies)` | `POST /earnings-season-cohort-summary` | **The current season aggregated per group**: earnings breadth across the whole universe (S&P 500 and beyond) in one small call. `group_by` is a list of `sector` / `sp_index` / `cohort` / `marketcap_type` / `country` (default `[sector, sp_index]`); `min_companies` 1-100, default 1, drops smaller groups. A row is the group columns plus `{company_count, beat_count, miss_count, in_line_count, beat_rate, miss_rate, eps_yoy_count, median_eps_yoy_change, latest_report_date}`. `beat_rate`, `miss_rate` and `median_eps_yoy_change` are **fractions** (0.12 = 12%); the median skips companies with no prior-year EPS (`eps_yoy_count` says how many it covers). Returns `{filters, count, rows, note}` |
 | `list_ir_documents_season(symbol, sector, sp_index, country, marketcap_type, limit)` | `POST /ir-documents-season` | **IR decks and press releases published or ingested this season**, across companies, newest first. `limit` 1-500, default 50. A row is `{document_url, symbol, company_name, sector, industry, country, sp_index, marketcap_type, in_coverage_universe, document_date, published_date, ingested_at, doc_type, title, source_url, fiscal_year, fiscal_period, page_count, pages_extracted, has_extracted_text}`. Symbols are **not** limited to the coverage universe (`in_coverage_universe = false` marks the rest); rank recency on `document_date` (`published_date` is mostly null); `document_url` feeds `get_ir_document_content`. Returns `{filters, count, rows, note}` |
 
-Every filter is optional and filters are ANDed; unset filters are left out of the request body. `symbol` is a ticker (1-12 characters, A-Z 0-9 `.` `-`), `sector` one of the 11 sectors (Basic Materials … Utilities), `marketcap_type` one of Micro-cap / Small-cap / Medium-cap / Large-cap / Mega-cap, `country` a 2-letter ISO code, `sp_index` a boolean. An empty list is a valid answer (`note` explains it), not an error. Typical chain: `get_earnings_season_cohort_summary` for breadth (e.g. beat rate by sector) → `get_earnings_season_cohort` (e.g. small-cap healthcare misses) → `list_ir_documents_season` for those names → `get_ir_document_analysis` / `get_ir_document_content` on the decks. All three are synchronous and need auth (100/min per user, counts toward plan quota); 401, 422 and 429 come back as tool errors.
+Every filter is optional and filters are ANDed; unset filters are left out of the request body. `symbol` is a ticker (1-12 characters, A-Z 0-9 `.` `-`), `sector` one of the sectors from `list_options("sectors")`, `marketcap_type` one of the buckets from `list_options("market_cap")` (both enums are loaded from the API at startup, see [API-owned enums](#api-owned-enums)), `country` a 2-letter ISO code, `sp_index` a boolean. An empty list is a valid answer (`note` explains it), not an error. Typical chain: `get_earnings_season_cohort_summary` for breadth (e.g. beat rate by sector) → `get_earnings_season_cohort` (e.g. small-cap healthcare misses) → `list_ir_documents_season` for those names → `get_ir_document_analysis` / `get_ir_document_content` on the decks. All three are synchronous and need auth (100/min per user, counts toward plan quota); 401, 422 and 429 come back as tool errors.
 
 ### Sector performance (`tools/sector_performance.py`)
 
@@ -228,7 +228,7 @@ Every filter is optional and filters are ANDed; unset filters are left out of th
 | `get_sector_rating_actions(sectors, sp_index, marketcap_types, countries, days)` | `POST /sector-rating-actions` | **Analyst upgrades and downgrades per sector** over the last `days` days ending today (1-365, default 30, always sent), one row per sector: `{sector, start_date, upgrades, downgrades, maintains, net_upgrades, upgrade_share_pct, companies, companies_upgraded, companies_downgraded, latest_action_date}`. `upgrades` / `downgrades` / `maintains` count **firm actions** (a company upgraded by three firms adds 3 to `upgrades` and 1 to `companies_upgraded`); `net_upgrades` = upgrades - downgrades. `upgrade_share_pct` is a **percent** (43.8 = 43.8%) of upgrades over upgrades + downgrades, null when there were none. A sector with no actions has no row. Downgrades usually outnumber upgrades market-wide, so compare sectors with each other rather than with 50%; under 10 upgrades + downgrades is a thin read. Returns `{filters, count, rows, note}` |
 | `get_sector_estimate_growth(sectors, sp_index, marketcap_types, countries)` | `POST /sector-estimate-growth` | **Forward consensus EPS and revenue growth per sector**, one row per sector: `{sector, as_of_date, n_symbols, next_quarter_eps_growth_pct, next_quarter_revenue_growth_pct, n_ntm_eps_growth, ntm_eps_growth_p25_pct, ntm_eps_growth_pct, ntm_eps_growth_p75_pct, ntm_revenue_growth_pct, pct_ntm_eps_above_ltm}`. Every `*_pct` is a **percent** (12.5 = 12.5%). `next_quarter_*` is the median company's next-quarter consensus vs the same quarter a year earlier; `ntm_*` is the next four quarters' consensus vs the four just ended, with EPS growth measured only where the base is positive (`n_ntm_eps_growth` of `n_symbols`). Consensus vs consensus, never reported results. A low base can make next-quarter growth extreme, so prefer the ntm figures for comparisons. Percentiles can be null. Returns `{filters, count, rows, note}` |
 
-Every filter is optional. `sectors` is a list of the 11 sector names, `marketcap_types` a list of Micro-cap / Small-cap / Medium-cap / Large-cap / Mega-cap and `countries` a list of 2-letter ISO codes; omitting a filter covers all values, and unset filters are left out of the request body. An empty list is a valid answer (`note` explains it), not an error. All six tools are synchronous and need auth (counts toward plan quota); 401, 422 and 429 come back as tool errors.
+Every filter is optional. `sectors` is a list of sector names from `list_options("sectors")`, `marketcap_types` a list of buckets from `list_options("market_cap")` and `countries` a list of 2-letter ISO codes; omitting a filter covers all values, and unset filters are left out of the request body. An empty list is a valid answer (`note` explains it), not an error. All six tools are synchronous and need auth (counts toward plan quota); 401, 422 and 429 come back as tool errors.
 
 ### Macro (`tools/macro.py`)
 
@@ -350,6 +350,23 @@ Each module does `from core import mcp, _send` and registers with `@mcp.tool(...
 importing `tools` registers everything. `tools/__init__.py` fixes the import order,
 which is the order tools are advertised to clients (situate first).
 
+### API-owned enums
+
+The realtime event types, sectors and market-cap buckets are owned by the API, so no
+copy of them lives in this repo. At startup, before the tools are imported, `server.py`
+calls `schemas/api_options.py`'s `load()`, which GETs three public endpoints from
+`API_BASE_URL` (`/list-realtime-event-options`, `/get-sectors`, `/list-marketcap-options`)
+and builds the `EventType`, `Sector` and `MarketCap` Literal types every tool schema uses,
+in the API's order. The loaded values are logged.
+
+- A change to the API's lists reaches the MCP on its **next restart or deploy**, and
+  claude.ai (and other clients that cache the tool list) on its **next connector
+  refresh**. A running server keeps the lists it started with.
+- There is no fallback list. If a fetch fails, it is retried with backoff (5 tries over
+  about a minute) and then the process exits non-zero, so ECS keeps the previous task serving.
+- Descriptions and docstrings never enumerate these values; they point to
+  `list_options("event_types" | "sectors" | "market_cap")`.
+
 ## Run locally
 
 ```bash
@@ -446,7 +463,9 @@ npx @modelcontextprotocol/inspector
 the suite with `--network none`. It checks that every tool module imports and registers,
 that tool names are unique and annotated, that the server instructions and workflow
 documents name only tools and workflows that exist, the `_send` / `_ok` plumbing, and
-the OAuth gate on `/mcp`.
+the OAuth gate on `/mcp`. `tests/conftest.py` mocks the three option endpoints (see
+[API-owned enums](#api-owned-enums)) before the server loads, and the tests assert each
+tool schema's enum equals the mocked values.
 
 ```bash
 docker build --target test -t flexreport-mcp:test .
@@ -463,7 +482,8 @@ master, and a failure stops the job before the image is pushed or deployed.
 
 Build the image and run it as its own container (e.g. a separate ECS service with
 its own task definition), independent of the API and Celery workers. Set
-`API_BASE_URL` to the deployed backend URL.
+`API_BASE_URL` to the deployed backend URL; the server must reach it at startup to load
+the event types, sectors and market caps (see [API-owned enums](#api-owned-enums)).
 
 ```bash
 docker build -t flexreport-mcp .

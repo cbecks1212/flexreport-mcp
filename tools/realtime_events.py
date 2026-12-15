@@ -9,6 +9,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from core import mcp, _send, _ok, _is_error, compact_output
+from schemas.api_options import EventType, MarketCap, Sector
 from schemas.realtime_events import (
     CompanySnapshotResult,
     EventOntologyResult,
@@ -25,18 +26,11 @@ SITUATE_DEFAULT_KEYS = ("persisted_in", "sources", "entails", "preceded_by", "la
 SituateSection = Literal["web", "cards", "relations", "entailed", "informs_relations", "episodes"]
 
 # The enums POST /get-realtime-events validates against (FR-039; 349 422s in 3 days with free strings).
-# Copied from the API as given; industry stays free (long list, served by list_sub_industries).
-RealtimeEventType = Literal[
-    "eps_update", "eps_release", "financials_release", "transcript_update", "8k_release", "ir_publication",
-    "earnings_themes", "news_evolution", "company_update", "biggest_gainer", "biggest_mover", "biggest_loser",
-    "13f_new", "13f_exited", "13f_significant_position_change", "realtime_ratings_update",
-    "financial_estimate_update", "strategy_update", "llm_basket_update", "stock_return_prediction_update",
-]
-RealtimeSector = Literal[
-    "Real Estate", "Healthcare", "Basic Materials", "Industrials", "Energy", "Consumer Cyclical", "Utilities",
-    "Consumer Defensive", "Financial Services", "Technology", "Communication Services",
-]
-RealtimeMarketCap = Literal["Micro-cap", "Small-cap", "Medium-cap", "Large-cap", "Mega-cap"]
+# Loaded from the API at startup (schemas/api_options.py, FR-048); industry stays free (long list,
+# served by list_sub_industries).
+RealtimeEventType = EventType
+RealtimeSector = Sector
+RealtimeMarketCap = MarketCap
 
 
 @mcp.tool(
@@ -277,7 +271,7 @@ async def list_realtime_events(
     industry: Annotated[Optional[list[str]], Field(description="Industry values from list_sub_industries([...]).")] = None,
     market_cap: Annotated[
         Optional[list[RealtimeMarketCap]],
-        Field(description="Market-cap buckets, e.g. [\"Large-cap\", \"Mega-cap\"]."),
+        Field(description="Market-cap buckets from list_options(\"market_cap\")."),
     ] = None,
 ) -> RealtimeEventsResult:
     """Pull live market events from the backend's Redis-backed cache (12h TTL).
