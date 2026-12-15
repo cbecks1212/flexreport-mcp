@@ -117,3 +117,63 @@ class SectorBetaResult(BaseModel):
     count: int = Field(description="Rows returned, one per (sector, sp_index, marketcap_type).")
     rows: list[SectorBetaRow]
     note: Optional[str] = Field(None, description="Set only when no rows came back: an empty result is a valid answer.")
+
+
+class SectorRatingActionsRow(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    sector: Optional[str] = None
+    start_date: Optional[str] = Field(None, description="First day of the window (the window ends today).")
+    upgrades: Optional[int] = Field(None, description="Firm upgrade actions in the window (a company upgraded by three firms counts 3).")
+    downgrades: Optional[int] = Field(None, description="Firm downgrade actions in the window.")
+    maintains: Optional[int] = Field(None, description="Firm actions that kept the rating unchanged.")
+    net_upgrades: Optional[int] = Field(None, description="upgrades - downgrades.")
+    upgrade_share_pct: Optional[float] = Field(None, description="upgrades / (upgrades + downgrades), in PERCENT (43.8 = 43.8%); "
+                                                                 "null when there were none. Compare sectors with each other, not with 50%.")
+    companies: Optional[int] = Field(None, description="Companies with at least one action in the window.")
+    companies_upgraded: Optional[int] = Field(None, description="Companies upgraded by at least one firm.")
+    companies_downgraded: Optional[int] = Field(None, description="Companies downgraded by at least one firm.")
+    latest_action_date: Optional[str] = Field(None, description="Date of the most recent action in the window.")
+
+
+class SectorRatingActionsResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    filters: dict[str, Any] = Field(description="The request body sent to the backend (unset filters omitted).")
+    count: int = Field(description="Rows returned, one per sector with at least one action.")
+    rows: list[SectorRatingActionsRow]
+    note: Optional[str] = Field(None, description="Set only when no rows came back: an empty result is a valid answer.")
+
+
+_NTM_EPS = ("{q} of company growth in next-four-quarter consensus EPS vs the four just ended, in PERCENT (12.5 = 12.5%); "
+            "over companies with a positive base only. Can be null.")
+
+
+class SectorEstimateGrowthRow(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    sector: Optional[str] = None
+    as_of_date: Optional[str] = Field(None, description="Date the consensus is measured at.")
+    n_symbols: Optional[int] = Field(None, description="Companies in the sector behind the row.")
+    next_quarter_eps_growth_pct: Optional[float] = Field(None, description="Median company's next-quarter consensus EPS vs the same quarter a year "
+                                                                           "earlier, in PERCENT. A low base can make it extreme; prefer the ntm figures.")
+    next_quarter_revenue_growth_pct: Optional[float] = Field(None, description="Median company's next-quarter consensus revenue vs the same quarter "
+                                                                               "a year earlier, in PERCENT.")
+    n_ntm_eps_growth: Optional[int] = Field(None, description="Companies with a positive EPS base that the ntm EPS growth figures cover, "
+                                                              "out of n_symbols.")
+    ntm_eps_growth_p25_pct: Optional[float] = Field(None, description=_NTM_EPS.format(q="25th percentile"))
+    ntm_eps_growth_pct: Optional[float] = Field(None, description=_NTM_EPS.format(q="Median"))
+    ntm_eps_growth_p75_pct: Optional[float] = Field(None, description=_NTM_EPS.format(q="75th percentile"))
+    ntm_revenue_growth_pct: Optional[float] = Field(None, description="Median company growth in next-four-quarter consensus revenue vs the four "
+                                                                      "just ended, in PERCENT.")
+    pct_ntm_eps_above_ltm: Optional[float] = Field(None, description="Share of companies whose next-four-quarter EPS consensus exceeds the last "
+                                                                     "four, in PERCENT.")
+
+
+class SectorEstimateGrowthResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    filters: dict[str, Any] = Field(description="The request body sent to the backend (unset filters omitted).")
+    count: int = Field(description="Rows returned, one per sector.")
+    rows: list[SectorEstimateGrowthRow]
+    note: Optional[str] = Field(None, description="Set only when no rows came back: an empty result is a valid answer.")

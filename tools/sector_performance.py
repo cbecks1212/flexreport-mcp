@@ -1,5 +1,6 @@
-"""Sector performance tools: price returns, share volume and valuation rolled up by sector — how each of
-the 11 sectors has moved, whether trading activity in it is rising or falling, and how richly it trades."""
+"""Sector performance tools: price returns, share volume, valuation, beta, analyst rating actions and
+forward consensus growth rolled up by sector — how each of the 11 sectors has moved, whether trading
+activity in it is rising or falling, how richly it trades, and which way analysts and estimates lean."""
 
 import json
 from typing import Annotated, Any, Literal, Optional
@@ -12,7 +13,9 @@ from pydantic import Field
 from core import mcp, _send
 from schemas.sector_performance import (
     SectorBetaResult,
+    SectorEstimateGrowthResult,
     SectorPricePerformanceResult,
+    SectorRatingActionsResult,
     SectorValuationResult,
     SectorVolumePerformanceResult,
 )
@@ -280,3 +283,114 @@ async def get_sector_beta(
     )
     note = _empty_note("sector beta rows", body) if not rows else None
     return SectorBetaResult(filters=body, count=len(rows), rows=rows, note=note)
+
+
+@mcp.tool(annotations=ToolAnnotations(title="Get Sector Rating Actions", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+async def get_sector_rating_actions(
+    ctx: Context,
+    sectors: SectorsFilter = None,
+    sp_index: SpIndexFilter = None,
+    marketcap_types: Annotated[
+        Optional[list[MarketCapType]],
+        Field(description="Only these market-cap buckets, e.g. [\"Large-cap\", \"Mega-cap\"]. Omit for all five."),
+    ] = None,
+    countries: Annotated[
+        Optional[list[Annotated[str, Field(pattern=_COUNTRY_PATTERN)]]],
+        Field(description="Only companies in these countries, as 2-letter ISO codes, e.g. [\"US\"]. Omit for all."),
+    ] = None,
+    days: Annotated[
+        int,
+        Field(description="Look-back window in days, ending today (1-365, default 30).", ge=1, le=365),
+    ] = 30,
+) -> SectorRatingActionsResult:
+    """Analyst upgrades and downgrades counted per sector over the last `days` days ending today. Use it for questions like "which sectors are analysts upgrading?" or "where are downgrades piling up?".
+
+    Every filter is optional; filters given together are ANDed. sp_index=true covers only
+    S&P 500 members, false only companies outside the S&P 500, and leaving it out covers
+    both. Unset filters are left out of the request; `days` is always sent.
+
+    Returns {"filters", "count", "rows", "note"}, one row per sector. A row is {sector,
+    start_date, upgrades, downgrades, maintains, net_upgrades, upgrade_share_pct, companies,
+    companies_upgraded, companies_downgraded, latest_action_date}.
+    - upgrades / downgrades / maintains count FIRM ACTIONS, not companies: a company upgraded
+      by three firms adds 3 to upgrades and 1 to companies_upgraded.
+    - net_upgrades = upgrades - downgrades.
+    - upgrade_share_pct is a PERCENT (43.8 = 43.8%) of upgrades over upgrades + downgrades;
+      null when there were none. Do not multiply by 100.
+    - A sector with no actions in the window has no row.
+    - Downgrades usually outnumber upgrades market-wide, so compare sectors with each other
+      rather than with 50%.
+    - With under 10 upgrades + downgrades, call the read thin.
+
+    FLOW: pair with get_sector_estimate_growth to see whether estimates move the same way.
+
+    An empty result is a valid answer, not an error: `note` is set only then. A 422 means a
+    filter failed validation. A 401 means the sign-in expired (your MCP client re-runs
+    OAuth). A 429 means the rate limit or the plan quota was hit. Requires auth (your MCP
+    client attaches the OAuth bearer automatically); counts toward plan quota.
+    """
+    body = _valuation_body(sectors, sp_index, marketcap_types, countries)
+    body["days"] = days
+    rows = _sector_rows(
+        await _send(ctx, "POST", "/sector-rating-actions", json=body),
+        "/sector-rating-actions",
+        "check sectors and marketcap_types (exact enum values), countries (2-letter ISO codes), "
+        "sp_index (a boolean) and days (1-365).",
+    )
+    note = _empty_note("sector rating actions", body) if not rows else None
+    return SectorRatingActionsResult(filters=body, count=len(rows), rows=rows, note=note)
+
+
+@mcp.tool(annotations=ToolAnnotations(title="Get Sector Estimate Growth", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+async def get_sector_estimate_growth(
+    ctx: Context,
+    sectors: SectorsFilter = None,
+    sp_index: SpIndexFilter = None,
+    marketcap_types: Annotated[
+        Optional[list[MarketCapType]],
+        Field(description="Only these market-cap buckets, e.g. [\"Large-cap\", \"Mega-cap\"]. Omit for all five."),
+    ] = None,
+    countries: Annotated[
+        Optional[list[Annotated[str, Field(pattern=_COUNTRY_PATTERN)]]],
+        Field(description="Only companies in these countries, as 2-letter ISO codes, e.g. [\"US\"]. Omit for all."),
+    ] = None,
+) -> SectorEstimateGrowthResult:
+    """Forward consensus EPS and revenue growth by sector. Use it for questions like "which sectors have the strongest forward earnings growth?" or "are analysts expecting Energy earnings to grow?".
+
+    Every filter is optional; filters given together are ANDed. sp_index=true covers only
+    S&P 500 members, false only companies outside the S&P 500, and leaving it out covers
+    both. Unset filters are left out of the request.
+
+    Returns {"filters", "count", "rows", "note"}, one row per sector. A row is {sector,
+    as_of_date, n_symbols, next_quarter_eps_growth_pct, next_quarter_revenue_growth_pct,
+    n_ntm_eps_growth, ntm_eps_growth_p25_pct, ntm_eps_growth_pct, ntm_eps_growth_p75_pct,
+    ntm_revenue_growth_pct, pct_ntm_eps_above_ltm}.
+    - Every *_pct field is a PERCENT (12.5 = 12.5%). Do not multiply by 100.
+    - next_quarter_*: the median company's consensus for its next quarter vs the same quarter
+      a year earlier.
+    - ntm_*: the next four quarters' consensus vs the four just ended (EPS p25 / median /
+      p75, revenue median). EPS growth is measured only where the base is positive;
+      n_ntm_eps_growth counts those companies out of n_symbols. The percentiles can be null.
+    - pct_ntm_eps_above_ltm: share of companies whose next-four-quarter EPS consensus
+      exceeds the last four.
+    - All figures compare consensus with consensus, never reported results.
+    - A low base can make next-quarter growth extreme (e.g. Energy +78%), so prefer the ntm
+      figures for comparisons.
+
+    FLOW: pair with get_sector_rating_actions (are analysts upgrading where growth is
+    expected?) and get_sector_valuation (is the growth already priced in?).
+
+    An empty result is a valid answer, not an error: `note` is set only then. A 422 means a
+    filter failed validation. A 401 means the sign-in expired (your MCP client re-runs
+    OAuth). A 429 means the rate limit or the plan quota was hit. Requires auth (your MCP
+    client attaches the OAuth bearer automatically); counts toward plan quota.
+    """
+    body = _valuation_body(sectors, sp_index, marketcap_types, countries)
+    rows = _sector_rows(
+        await _send(ctx, "POST", "/sector-estimate-growth", json=body),
+        "/sector-estimate-growth",
+        "check sectors and marketcap_types (exact enum values), countries (2-letter ISO codes) "
+        "and sp_index (a boolean).",
+    )
+    note = _empty_note("sector estimate growth rows", body) if not rows else None
+    return SectorEstimateGrowthResult(filters=body, count=len(rows), rows=rows, note=note)
