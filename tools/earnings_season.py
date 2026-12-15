@@ -10,6 +10,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from core import mcp, _send
+from schemas.api_options import MarketCap as _ApiMarketCap, Sector as _ApiSector
 from schemas.earnings_season import (
     EarningsSeasonCohortResult,
     EarningsSeasonCohortSummaryResult,
@@ -23,11 +24,9 @@ _SEASON_TICKER_PATTERN = r"^\s*[A-Za-z0-9.\-]{1,12}\s*$"
 # ISO 3166-1 alpha-2, e.g. US, GB; upper-cased before the call.
 _COUNTRY_PATTERN = r"^\s*[A-Za-z]{2}\s*$"
 
-Sector = Literal[
-    "Basic Materials", "Communication Services", "Consumer Cyclical", "Consumer Defensive", "Energy",
-    "Financial Services", "Healthcare", "Industrials", "Real Estate", "Technology", "Utilities",
-]
-MarketCapType = Literal["Micro-cap", "Small-cap", "Medium-cap", "Large-cap", "Mega-cap"]
+# Loaded from the API at startup (FR-049); tools/sector_performance.py imports these names.
+Sector = _ApiSector
+MarketCapType = _ApiMarketCap
 
 SymbolFilter = Annotated[
     Optional[str],

@@ -17,7 +17,13 @@ import os
 from starlette.responses import PlainTextResponse
 
 from core import mcp
-import tools  # noqa: F401  — registers every @mcp.tool
+from schemas import api_options
+
+# Tool input schemas are built at import, so the API's event types, sectors and
+# market caps must be loaded before `tools` is imported (raises if the API is unreachable).
+api_options.load()
+
+import tools  # noqa: E402,F401  — registers every @mcp.tool
 
 
 @mcp.custom_route("/health", methods=["GET"])

@@ -8,6 +8,8 @@ import httpx
 import pytest
 from mcp.server.fastmcp.exceptions import ToolError
 
+from schemas import api_options
+from tests.conftest import MOCK_EVENT_TYPES, MOCK_MARKET_CAPS, MOCK_SECTORS
 from tools.realtime_events import (
     RealtimeEventType,
     RealtimeMarketCap,
@@ -33,16 +35,57 @@ def _enum(schema: dict) -> list:
     return []
 
 
-def test_filters_are_enums_and_industry_stays_free(tools):
+def test_filters_are_enums_from_the_api_and_industry_stays_free(tools):
     props = tools["list_realtime_events"].inputSchema["properties"]
+    assert _enum(props["event_type"]) == MOCK_EVENT_TYPES
     assert _enum(props["event_type"]) == list(get_args(RealtimeEventType))
-    assert len(get_args(RealtimeEventType)) == 20
+    assert _enum(props["sector"]) == MOCK_SECTORS
     assert _enum(props["sector"]) == list(get_args(RealtimeSector))
-    assert len(get_args(RealtimeSector)) == 11
-    assert _enum(props["market_cap"]) == ["Micro-cap", "Small-cap", "Medium-cap", "Large-cap", "Mega-cap"]
+    assert _enum(props["market_cap"]) == MOCK_MARKET_CAPS
     assert _enum(props["market_cap"]) == list(get_args(RealtimeMarketCap))
     assert _enum(props["industry"]) == []
     assert "event_type" in tools["list_realtime_events"].inputSchema["required"]
+
+
+def _reset_api_options(monkeypatch):
+    """Let load() run again; monkeypatch restores the loaded values afterwards."""
+    monkeypatch.setattr(api_options, "_loaded", False)
+    for name in ("EventType", "Sector", "MarketCap"):
+        monkeypatch.setattr(api_options, name, getattr(api_options, name))
+
+
+def test_api_options_load_retries_then_raises(monkeypatch):
+    _reset_api_options(monkeypatch)
+    calls = []
+
+    def down(request):
+        calls.append(request.url.path)
+        return httpx.Response(503, text="unavailable")
+
+    with pytest.raises(RuntimeError, match="after 3 attempts"):
+        api_options.load(transport=httpx.MockTransport(down), attempts=3, backoff=0)
+    assert len(calls) == 3
+    assert api_options._loaded is False
+
+
+def test_api_options_load_recovers_after_a_failure(monkeypatch):
+    _reset_api_options(monkeypatch)
+    failures = [1]
+
+    def flaky(request):
+        if failures:
+            failures.pop()
+            raise httpx.ConnectError("refused", request=request)
+        return {
+            api_options.EVENT_TYPES_PATH: httpx.Response(200, json=[{"event_type": "data_update"}, {"event_type": "eps_update"}]),
+            api_options.SECTORS_PATH: httpx.Response(200, json=["Energy"]),
+            api_options.MARKET_CAPS_PATH: httpx.Response(200, json=["Mega-cap", "Micro-cap"]),
+        }[request.url.path]
+
+    api_options.load(transport=httpx.MockTransport(flaky), attempts=2, backoff=0)
+    assert get_args(api_options.EventType) == ("data_update", "eps_update")
+    assert get_args(api_options.Sector) == ("Energy",)
+    assert get_args(api_options.MarketCap) == ("Mega-cap", "Micro-cap")
 
 
 async def test_sends_filters_in_body(backend):

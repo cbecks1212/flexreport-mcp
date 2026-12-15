@@ -20,6 +20,29 @@ import anyio  # noqa: E402
 import httpx  # noqa: E402
 import pytest  # noqa: E402
 
+from schemas import api_options  # noqa: E402
+
+# What the three public option endpoints return in the tests. server.py loads them before
+# importing the tools (their schemas are built at import), so they are faked here first;
+# api_options.load() is once per process, so server's own call is then a no-op.
+MOCK_EVENT_TYPES = ["eps_update", "8k_release", "ir_publication", "biggest_mover", "data_update"]
+MOCK_SECTORS = ["Technology", "Consumer Cyclical", "Real Estate"]
+MOCK_MARKET_CAPS = ["Small-cap", "Large-cap", "Mega-cap"]
+
+
+def _options_handler(request: httpx.Request) -> httpx.Response:
+    routes = {
+        api_options.EVENT_TYPES_PATH: [{"event_type": t, "family": "test", "description": t} for t in MOCK_EVENT_TYPES],
+        api_options.SECTORS_PATH: MOCK_SECTORS,
+        api_options.MARKET_CAPS_PATH: MOCK_MARKET_CAPS,
+    }
+    if request.url.path in routes:
+        return httpx.Response(200, json=routes[request.url.path])
+    return httpx.Response(404, json={"detail": "not mocked"})
+
+
+api_options.load(transport=httpx.MockTransport(_options_handler), attempts=1)
+
 import server  # noqa: E402,F401  (registers every tool, prompt and route)
 import client as client_module  # noqa: E402
 from core import mcp  # noqa: E402
