@@ -75,7 +75,9 @@ async def situate(
     card_types: Annotated[
         Optional[list[str]],
         Field(description="WITH symbols: return cards only for these event types instead of every type present; "
-                          "entailed and relations shrink with them. E.g. [\"financials_release\"] with event_type.",
+                          "entailed and relations shrink with them. E.g. [\"financials_release\"] with event_type. "
+                          "Same values as event_type (list_options(\"event_types\")); 13F cards are "
+                          "13f_new, 13f_exited, 13f_significant_position_change.",
               max_length=20),
     ] = None,
     window_days: Annotated[
