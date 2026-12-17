@@ -190,3 +190,36 @@ def test_directory_listing_fits_the_budget(http, monkeypatch):
     readme = len((Path(__file__).parent.parent / "README.md").read_bytes())
     assert size + readme <= 225 * 1024, f"tool list {size // 1024} KB + README {readme // 1024} KB"
     assert max(len(json.dumps(t).encode()) for t in tools) <= 100 * 1024
+
+
+def test_chatgpt_sees_scheduling_without_optimizer_mentions(http, monkeypatch):
+    tools = {t["name"]: t for t in _rpc(http, monkeypatch, "/mcp?client=chatgpt", "tools/list")["tools"]}
+    assert {"schedule_task", "list_scheduled_tasks", "delete_scheduled_task"} <= set(tools)
+    assert not core.CHATGPT_HIDDEN_TOOLS & set(tools)
+    for name, edits in core.CHATGPT_DESCRIPTION_EDITS.items():
+        full = mcp._tool_manager.get_tool(name).description
+        assert all(old in full for old, _ in edits), f"stale ChatGPT edit for {name}"
+    for t in tools.values():
+        named = {h for h in core.CHATGPT_HIDDEN_TOOLS if h in t["description"]}
+        named |= {e for e in core.CHATGPT_UNSCHEDULABLE_ENDPOINTS if e in t["description"]}
+        assert not named, f"{t['name']} offers ChatGPT {sorted(named)}"
+
+
+@pytest.mark.parametrize("step", [
+    {"kind": "tool", "tool": "optimize_portfolio_default", "params_instruction": "x"},
+    {"kind": "fetch", "endpoint": "/optimize-portfolio", "params": {}},
+])
+def test_chatgpt_cannot_schedule_hidden_operations(http, monkeypatch, backend, step):
+    backend.handler = lambda request: pytest.fail("a blocked workflow must not reach the backend")
+    steps = [{"kind": "fetch", "endpoint": "get-realtime-events", "params": {}}, step]
+    args = {"name": "wf", "steps": steps, "regular_cron": "30 6 * * 1-5"}
+    result = _rpc(http, monkeypatch, "/mcp?client=chatgpt", "tools/call", {"name": "schedule_task", "arguments": args})
+    assert result["isError"] and "Not available in ChatGPT" in result["content"][0]["text"]
+
+
+def test_plain_mcp_can_still_schedule_optimizers(http, monkeypatch, backend):
+    backend.handler = lambda request: httpx.Response(201, json={"workflow_id": 1, "task_name": "wf:x:wf"})
+    steps = [{"kind": "fetch", "endpoint": "optimize-portfolio", "params": {}}]
+    args = {"name": "wf", "steps": steps, "regular_cron": "30 6 * * 1-5"}
+    result = _rpc(http, monkeypatch, "/mcp", "tools/call", {"name": "schedule_task", "arguments": args})
+    assert not result.get("isError"), result

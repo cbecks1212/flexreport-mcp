@@ -4,9 +4,10 @@ from typing import Annotated, Any, Literal, Optional
 
 from mcp.server.fastmcp import Context
 from mcp.types import ToolAnnotations
+from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import Field
 
-from core import mcp, _send, _ok
+from core import mcp, _send, _ok, chatgpt_schedule_violations, client_is_chatgpt
 from schemas.scheduling import (
     DeleteScheduledTaskResult,
     ScheduledTasksResult,
@@ -56,6 +57,10 @@ async def schedule_task(
 
     Max 10 active schedules per user. Returns 201 (created) or 200 (updated) with `workflow_id` and `task_name` ("wf:{email}:{name}"), the key list_scheduled_tasks shows and delete_scheduled_task takes.
     """
+
+    if client_is_chatgpt() and (bad := chatgpt_schedule_violations(steps)):
+        raise ToolError("Not available in ChatGPT: " + "; ".join(bad)
+                        + ". Schedule only operations this app exposes as tools.")
 
     workflow: dict[str, Any] = {
         "name": name,

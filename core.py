@@ -62,20 +62,50 @@ _auth_settings = AuthSettings(
 # --- ChatGPT plugin tool set ------------------------------------------------
 # The OpenAI plugin connects to /mcp?client=chatgpt, and these tools are left out
 # for it: OpenAI's plugin rules forbid subscription checkout / billing links
-# (upgrade_plan, manage_billing) and tools that run operations not exposed as
-# their own tools (schedule_task; its list/delete pair is useless without it).
-# The portfolio optimizers are left out too: OpenAI's review (2026-12, v1.0.1) read
-# weights fitted to the user's risk tolerance as personalized investment advice.
-# Every other request, including /mcp with no marker, sees every tool.
+# (upgrade_plan, manage_billing), and OpenAI's review (2026-12, v1.0.1) read the
+# portfolio optimizers' weights, fitted to the user's risk tolerance, as
+# personalized investment advice. Every other request, including /mcp with no
+# marker, sees every tool.
 CHATGPT_HIDDEN_TOOLS = frozenset({
     "upgrade_plan",
     "manage_billing",
-    "schedule_task",
-    "list_scheduled_tasks",
-    "delete_scheduled_task",
     "optimize_portfolio_default",
     "optimize_portfolio",
 })
+
+# Scheduling is offered to ChatGPT, but a workflow saved from there may only run
+# operations ChatGPT itself exposes: OpenAI's plugin guidelines (6.2(b)) bar an
+# executor that reaches operations not individually exposed for review. These
+# fetch endpoints are the optimizers' backend routes.
+CHATGPT_UNSCHEDULABLE_ENDPOINTS = frozenset({
+    "optimize-symbols",
+    "optimize-portfolio",
+    "list-optimized-stock-picks",
+})
+
+# ChatGPT-only edits to tool descriptions, so a description never offers ChatGPT
+# an operation it cannot use. Each `old` must occur in the description (tested).
+CHATGPT_DESCRIPTION_EDITS: dict[str, list[tuple[str, str]]] = {
+    "schedule_task": [
+        (", optimize_portfolio, optimize_portfolio_default.", "."),
+        (", optimize-symbols, optimize-portfolio, list-optimized-stock-picks.", "."),
+    ],
+}
+
+
+def chatgpt_schedule_violations(steps: list[dict]) -> list[str]:
+    """Steps of a workflow that would run an operation hidden from ChatGPT."""
+    bad = []
+    for i, step in enumerate(steps):
+        if not isinstance(step, dict):
+            continue
+        tool = str(step.get("tool") or "")
+        endpoint = str(step.get("endpoint") or "").strip().strip("/").lower()
+        if tool in CHATGPT_HIDDEN_TOOLS:
+            bad.append(f"step {i + 1} uses tool {tool!r}")
+        if endpoint in CHATGPT_UNSCHEDULABLE_ENDPOINTS:
+            bad.append(f"step {i + 1} fetches {endpoint!r}")
+    return bad
 
 
 # The `client` query parameter of the HTTP request being served. The initialize reply is
@@ -161,6 +191,16 @@ def _with_guide(name: str, result: Any) -> Any:
     return result
 
 
+def _chatgpt_description(tool):
+    edits = CHATGPT_DESCRIPTION_EDITS.get(tool.name)
+    if not edits:
+        return tool
+    description = tool.description or ""
+    for old, new in edits:
+        description = description.replace(old, new)
+    return tool.model_copy(update={"description": description})
+
+
 class FlexreportMCP(FastMCP):
     """FastMCP that serves the ChatGPT plugin's reduced tool set and instructions when asked to."""
 
@@ -195,6 +235,7 @@ class FlexreportMCP(FastMCP):
         tools = await super().list_tools()
         if self._is_chatgpt():
             tools = [t for t in tools if t.name not in CHATGPT_HIDDEN_TOOLS]
+            tools = [_chatgpt_description(t) for t in tools]
         if self._query_param("schemas") != "full":
             tools = [
                 t.model_copy(update={
@@ -420,3 +461,8 @@ def compact_output(fn):
             return result
         return TextContent(type="text", text=pydantic_core.to_json(result, fallback=str).decode())
     return wrapper
+
+
+def client_is_chatgpt() -> bool:
+    """True while serving a request from the ChatGPT plugin (/mcp?client=chatgpt)."""
+    return mcp._is_chatgpt()

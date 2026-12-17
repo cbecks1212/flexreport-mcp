@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "flexreport-finance",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Live market events, research reports, and 750M+ curated equity datapoints on 2,900+ US and LSE-listed companies.",
   "author": {
     "name": "Flexreport",
@@ -27,7 +27,7 @@
       "interface": {
         "displayName": "Flexreport Finance",
         "shortDescription": "Live markets and equity data",
-        "longDescription": "Flexreport Finance gives ChatGPT a live pulse on the stock market, backed by long-term coverage of 2,900+ US and LSE-listed companies.\n\nFollow market-moving events as they happen: earnings releases, 8-K filings, investor-relations decks and big price moves. Then go from headline to big picture with the history behind each company: reported financials, earnings history, analyst estimates and rating changes, earnings-call transcript analysis, insider trades, 13F institutional ownership and technical indicators.\n\nAsk research questions in plain English, get analyst-style PDF reports, predict earnings-day moves, screen stocks, and schedule recurring research or build custom data feeds for your own tools.\n\nData comes from SEC EDGAR, company investor-relations filings, Financial Modeling Prep and FRED. Flexreport provides research and data only. It does not place trades or give personalized investment advice, and its output is not professional financial advice. Flexreport is not paid to promote any company it covers and holds no positions in them.",
+        "longDescription": "Flexreport Finance gives ChatGPT a live pulse on the stock market, backed by long-term coverage of 2,900+ US and LSE-listed companies.\n\nFollow market-moving events as they happen: earnings releases, 8-K filings, investor-relations decks and big price moves. Then go from headline to big picture with the history behind each company: reported financials, earnings history, analyst estimates and rating changes, earnings-call transcript analysis, insider trades, 13F institutional ownership and technical indicators.\n\nAsk research questions in plain English, get analyst-style PDF reports, predict earnings-day moves and screen stocks.\n\nPut research on a schedule: Flexreport runs your workflow on its servers and emails you the results, such as a weekday-morning brief on your watchlist's filings or an earnings tracker for the companies you follow. You can also build custom data feeds for your own tools.\n\nData comes from SEC EDGAR, company investor-relations filings, Financial Modeling Prep and FRED. Flexreport provides research and data only. It does not place trades or give personalized investment advice, and its output is not professional financial advice. Flexreport is not paid to promote any company it covers and holds no positions in them.",
         "developerName": "Flexreport",
         "category": "Finance",
         "capabilities": [
@@ -82,10 +82,10 @@
               "expected_behavior": "Returns AAPL quarterly revenue and operating income for the last eight reported quarters, computes operating margin per quarter, and describes the trend without inventing figures."
             },
             {
-              "description": "Institutional ownership changes",
-              "prompt": "Which hedge funds added to or trimmed Microsoft last quarter?",
-              "tools_triggered": "get_13f_position_changes",
-              "expected_behavior": "Lists hedge-fund managers whose latest 13F filings show new, increased, reduced or closed MSFT positions, with share changes and the filing quarter."
+              "description": "Scheduled research by email",
+              "prompt": "Every weekday at 7am, email me a short summary of new earnings releases and 8-K filings for NVDA, AAPL and MSFT.",
+              "tools_triggered": "schedule_task, list_scheduled_tasks",
+              "expected_behavior": "Proposes a workflow that fetches recent events and summarizes those for NVDA, AAPL and MSFT, with a weekday 7:00 am schedule and email delivery; once the user confirms, saves it with schedule_task and reports the task name, which list_scheduled_tasks then shows. delete_scheduled_task removes it."
             }
           ],
           "negative": [
@@ -107,8 +107,10 @@
         "commerce_description": "Flexreport Finance does not sell products or process payments inside ChatGPT."
       },
       "publication": {
-        "countries": ["US"],
-        "release_notes": "Removes the portfolio optimizer tools, so the plugin gives no allocations fitted to a user's risk tolerance. Live market events, company research, earnings and transcript analysis, 13F ownership, PDF research reports and custom data feeds are unchanged."
+        "countries": [
+          "US"
+        ],
+        "release_notes": "Adds scheduled research: ChatGPT can save workflows that Flexreport runs on a schedule and emails to you (schedule_task, list_scheduled_tasks, delete_scheduled_task), including the earnings-tracker workflow. A scheduled workflow can use only tools this plugin exposes. Portfolio optimizers remain unavailable in ChatGPT."
       }
     }
   }

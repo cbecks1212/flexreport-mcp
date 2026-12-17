@@ -7,8 +7,10 @@ https://platform.openai.com/plugins ("Upload plugin").
 
 - `plugin.json`: listing (`extensions.com.openai.interface`), review test cases, publication.
 - `mcp.json`: the one remote server, OAuth via Dynamic Client Registration (our AS has no client secrets).
-  The URL carries `?client=chatgpt`, which hides `CHATGPT_HIDDEN_TOOLS` (core.py): billing links and
-  scheduled workflows break OpenAI's plugin rules. `/mcp` without the marker is unchanged.
+  The URL carries `?client=chatgpt`, which hides `CHATGPT_HIDDEN_TOOLS` (core.py): billing links break
+  OpenAI's plugin rules, and its review read the portfolio optimizers as personalized advice. Scheduling
+  is offered, but a workflow saved from ChatGPT may only run tools ChatGPT sees (guideline 6.2(b): no
+  executor reaching operations not exposed for review). `/mcp` without the marker is unchanged.
 - `assets/`: logo (512 px) and composer icon (128 px), from the frontend's `fr3.png`.
 
 Entered in the dashboard, never in the ZIP: reviewer test-account credentials (no MFA),
