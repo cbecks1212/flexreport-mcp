@@ -10,6 +10,15 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
+# Carried on every result that names stocks to hold or weights to hold them at, so the
+# agent passes it on with the answer (Anthropic directory review, 2026-12).
+NOT_ADVICE_NOTICE = (
+    "General information, not personal or professional investment advice: the same model "
+    "output is published to every user and does not consider anyone's finances, goals or risk. "
+    "Flexreport is not paid to promote any company it covers and holds no positions in the "
+    "stocks it covers or picks. Past or simulated performance does not predict future results."
+)
+
 
 class TaskAccepted(BaseModel):
     model_config = ConfigDict(extra="allow")
@@ -49,6 +58,7 @@ class OptimizeResult(BaseModel):
     missing: list[str] = Field(default_factory=list, description="Tickers not in the covered universe.")
     lookback_trading_days: Optional[int] = None
     max_weight: Optional[float] = Field(None, description="Per-name weight cap the optimizers applied.")
+    notice: str = Field(NOT_ADVICE_NOTICE, description="Not-investment-advice notice; pass it on with the answer.")
 
 
 class StockPick(BaseModel):
@@ -66,6 +76,7 @@ class StockPick(BaseModel):
 
 class StockPicksResult(BaseModel):
     picks: list[StockPick] = Field(description="Current holdings, each strategy at its own latest rebalance.")
+    notice: str = Field(NOT_ADVICE_NOTICE, description="Not-investment-advice notice; pass it on with the answer.")
 
 
 class StrategyStats(BaseModel):
@@ -97,6 +108,7 @@ class StrategyPerformanceSummaryResult(BaseModel):
     strategies: list[StrategyLeaderboardRow] = Field(
         description="One row per book with history, sorted by excess_since_inception (best first)."
     )
+    notice: str = Field(NOT_ADVICE_NOTICE, description="Not-investment-advice notice; pass it on with the answer.")
 
 
 class TrackRecordSummary(StrategyStats):
@@ -126,6 +138,7 @@ class StrategyTrackRecordResult(BaseModel):
     amount_invested: Optional[float] = None
     summary: TrackRecordSummary
     series: list[TrackRecordPoint] = Field(description="Daily points from inception, ascending by date.")
+    notice: str = Field(NOT_ADVICE_NOTICE, description="Not-investment-advice notice; pass it on with the answer.")
 
 
 class SwapTrade(BaseModel):
@@ -158,3 +171,4 @@ class StrategySwapsResult(BaseModel):
     book: Optional[str] = None
     trades: list[SwapTrade] = Field(description="Adds and drops, newest first.")
     summary: SwapSummary
+    notice: str = Field(NOT_ADVICE_NOTICE, description="Not-investment-advice notice; pass it on with the answer.")

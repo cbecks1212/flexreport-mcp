@@ -15,6 +15,72 @@ data spanning fundamentals, transcripts, filings, insider trades (Forms 3, 4, an
 ratios, macro data, IR decks pulled straight from each company's investor relations
 site, and more.
 
+## Not investment advice
+
+Flexreport Finance provides general market information and research. **It is not
+personal or professional financial or investment advice.** Strategy stock picks,
+portfolio-optimizer weights, screener rankings (Pursue / Watch / Pass), sector ratings
+(Overweight / Neutral / Underweight) and expected earnings moves are model output built
+from public data. Every user gets the same output, and it does not consider your finances,
+goals or risk tolerance. Past or simulated strategy performance does not predict future
+results. Talk to a licensed adviser before acting on anything here.
+
+**Disclosure:** Flexreport is not paid by any company it covers to promote it, and
+neither Flexreport nor the people behind it hold positions in the stocks it covers or
+picks. Flexreport does not place trades or connect to brokerage accounts.
+
+The strategy tools and `optimize_portfolio_default` return this notice in a `notice`
+field, `optimize_portfolio` tells the agent to state it, the server instructions ask for it
+on any answer that ranks stocks, rates sectors or proposes weights, and the screener
+workflows end every answer with it.
+
+## What the tools can do
+
+Most tools only **read** market data and research. The tools below go further: they
+send, publish, delete, or start a payment. Each one acts only on the signed-in user's own
+account, and the agent uses them only when the user asks.
+
+**Send**
+- `schedule_task` saves a recurring job that runs on Flexreport's servers and **emails
+  each run's output** to the signed-in user's own address (or keeps it for the dashboard).
+  The `earnings-tracker` workflow uses it to email earnings updates.
+- `generate_research_report` and `optimize_portfolio` email the finished result to the
+  signed-in user when `delivery` is `"email"`. `onboard_symbol` emails the user when the
+  new ticker's first report is ready.
+- `submit_feature_request` sends the user's request text to Flexreport for review and
+  emails the user the outcome. Accepted requests are listed publicly at
+  flexreportfinance.com/agent-activity.
+- No tool emails or messages anyone other than the signed-in user.
+
+**Publish**
+- `save_user_dataset` publishes the user's dataset as a file rebuilt on a schedule, at
+  a **fixed link that needs no sign-in**. Anyone holding that link can read the file and
+  open the research reports linked from its rows. Deleting the dataset turns the links off.
+- `generate_report_for_stock` writes a new research note that **replaces the symbol's
+  shared report**, the one every Flexreport user gets from `get_latest_report`.
+- `onboard_symbol` asks Flexreport to add an uncovered ticker to coverage for all users.
+
+**Delete or overwrite** (only the user's own items)
+- Permanent deletes: `delete_user_data_feed` (dataset, schedule, files and links),
+  `delete_scheduled_task`, `delete_event_subscription`, `delete_saved_query`,
+  `delete_user_template`.
+- Overwrites: `save_user_template` and `update_user_template` replace the saved PDF
+  template. `schedule_task` and `save_user_dataset` replace an existing job or dataset
+  with the same name.
+
+**Pay**
+- `upgrade_plan` and `manage_billing` return a Stripe checkout or billing-portal
+  **link**. The tools never charge, change a plan or cancel by themselves. That happens
+  only when the user completes it in their browser.
+
+**Change access**
+- No tool changes account permissions, sign-in or sharing settings. The only way a tool
+  makes data reachable by others is a link: the no-sign-in dataset links above, and the
+  report links `get_latest_report` returns (presigned, expire after about 6 hours).
+
+Every tool carries MCP annotations (`readOnlyHint` / `destructiveHint`), so clients
+can ask for confirmation before anything that writes or deletes.
+
 ## Quick Install
 
 Add the connector to Claude Code
@@ -265,6 +331,9 @@ Until these endpoints, the same rows were reachable only through `explore_data_c
 | `delete_user_data_feed(dataset_name)` | `DELETE /delete-user-data-feed` | Removes one of the user's datasets entirely: schedule, files, fixed link and saved query. Irreversible, so the agent confirms first; a 503 is safe to retry (authed) |
 
 ### Portfolios & strategies (`tools/strategies.py`)
+
+Model output, not investment advice: every synchronous result carries a `notice` field saying so,
+with the no-paid-promotion / no-positions disclosure (see [Not investment advice](#not-investment-advice)).
 
 | Tool | Backend endpoint | What it does |
 |---|---|---|
