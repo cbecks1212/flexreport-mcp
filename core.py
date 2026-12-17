@@ -128,8 +128,8 @@ def _strip_titles(schema: Any) -> Any:
 
 
 # Reading guides. A tool's description says what it does and when to call it; how to
-# read its result and which call comes next rides on the result itself, as one extra
-# text block, so the guidance reaches the model when it is needed and costs nothing in
+# read its result and which call comes next rides on the result itself (a `guide` key
+# in a structured result, an extra text block otherwise), so the guidance reaches the model when it is needed and costs nothing in
 # the tool list (Anthropic directory review, 2026-12: 250 KB listing cap).
 GUIDES: dict[str, str] = {}
 
@@ -150,11 +150,14 @@ def _with_guide(name: str, result: Any) -> Any:
     text = GUIDES.get(name)
     if not text:
         return result
-    block = TextContent(type="text", text=f"Guide to this {name} result:\n{text}")
-    if isinstance(result, tuple) and len(result) == 2:  # (content, structuredContent)
-        return [*result[0], block], result[1]
+    if isinstance(result, tuple) and len(result) == 2 and isinstance(result[1], dict):
+        # Structured result: clients such as Claude Code show the model only
+        # structuredContent, so the guide goes inside it (a `guide` key; every schema
+        # allows extra keys) and the text block is re-serialized to match.
+        structured = {**result[1], "guide": text}
+        return [TextContent(type="text", text=pydantic_core.to_json(structured).decode())], structured
     if isinstance(result, list):
-        return [*result, block]
+        return [*result, TextContent(type="text", text=f"Guide to this {name} result:\n{text}")]
     return result
 
 

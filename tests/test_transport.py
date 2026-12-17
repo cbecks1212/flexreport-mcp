@@ -163,15 +163,22 @@ def test_every_guide_belongs_to_a_tool(tools):
 
 
 def test_guided_result_carries_its_guide(http, monkeypatch, backend):
-    """A tool's reading guide rides on its result as one extra text block; structuredContent is unchanged."""
+    """A structured tool's reading guide rides inside structuredContent."""
     rows = [{"symbol": "AAPL", "date": "2026-10-30", "guidance_outlook": "INLINE", "last_updated": "2026-10-31"}]
     backend.handler = lambda request: httpx.Response(200, json=rows)
     result = _rpc(http, monkeypatch, "/mcp", "tools/call", {"name": "get_transcript_guidance", "arguments": {"symbol": "AAPL"}})
     assert not result.get("isError"), result
-    assert result["content"][-1]["text"].startswith("Guide to this get_transcript_guidance result:")
-    assert core.GUIDES["get_transcript_guidance"] in result["content"][-1]["text"]
-    assert "Guide to" not in json.dumps(result["structuredContent"])
+    # Claude Code shows the model only structuredContent, so the guide must be inside it,
+    # and the text block mirrors it.
+    assert result["structuredContent"]["guide"] == core.GUIDES["get_transcript_guidance"]
     assert result["structuredContent"]["rows"][0]["guidance_outlook"] == "INLINE"
+    assert json.loads(result["content"][0]["text"]) == result["structuredContent"]
+
+
+def test_unstructured_result_carries_its_guide_as_a_text_block(http, monkeypatch, backend):
+    backend.handler = lambda request: httpx.Response(200, json={"shape": "named_types", "order": ["eps_update"]})
+    result = _rpc(http, monkeypatch, "/mcp", "tools/call", {"name": "situate", "arguments": {"event_types": ["eps_update"]}})
+    assert result["content"][-1]["text"].startswith("Guide to this situate result:")
 
 
 def test_directory_listing_fits_the_budget(http, monkeypatch):
