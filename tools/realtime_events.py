@@ -353,10 +353,15 @@ async def get_company_snapshot(
 ) -> CompanySnapshotResult:
     """Fetch a structured, POINT-IN-TIME company snapshot — no report generation needed.
 
-    Returns thesis/bull/bear, financial overview (Piotroski, valuation signal),
-    price performance + technical indicators, price targets, institutional
-    ownership, and analyst grades for `symbol`. Synchronous and cheap — prefer
-    this for a quick CURRENT read instead of generating a full PDF report.
+    Returns, for `symbol`: a company summary with thesis, bull and bear case; a
+    financial overview (variant-perception notes with citations, Piotroski score,
+    valuation signal); price performance (1M/3M/6M/12M) and the latest daily
+    technical indicators; the top recent news articles; institutional ownership by
+    investor type; and analyst ratings with the consensus. The `price_targets` block
+    is decommissioned: its values are null and `active_coverage` is false, so never
+    quote a price target from it. Synchronous and cheap — prefer this for a quick
+    CURRENT read instead of generating a full PDF report. The thesis is general
+    research, not personal investment advice.
 
     *** POINT-IN-TIME ONLY — THIS IS NOT A TIME SERIES. *** It captures where the
     company stands right now, not how it got there. Do NOT use it to answer

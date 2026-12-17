@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from core import mcp
+from core import CHATGPT_HIDDEN_TOOLS, CHATGPT_INSTRUCTIONS, mcp
 from tools.workflows import WORKFLOWS
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -31,6 +31,15 @@ def test_instructions_name_only_real_tools(tools):
         f"server instructions name tools that do not exist: {unknown} "
         "(rename them in instructions.json, or add a non-tool word to INSTRUCTION_WORDS_NOT_TOOLS)"
     )
+
+
+def test_chatgpt_instructions_name_only_tools_chatgpt_sees(tools):
+    """The ChatGPT plugin's instructions name real tools, none of them hidden from ChatGPT."""
+    named = set(SNAKE.findall(CHATGPT_INSTRUCTIONS)) - INSTRUCTION_WORDS_NOT_TOOLS
+    assert not sorted(named - set(tools)), f"unknown tools: {sorted(named - set(tools))}"
+    assert not sorted(named & CHATGPT_HIDDEN_TOOLS), f"hidden tools: {sorted(named & CHATGPT_HIDDEN_TOOLS)}"
+    workflows = set(GET_WORKFLOW.findall(CHATGPT_INSTRUCTIONS))
+    assert workflows <= set(WORKFLOWS) - {"earnings-tracker"}, "earnings-tracker needs schedule_task"
 
 
 def test_instructions_name_situate(tools):
