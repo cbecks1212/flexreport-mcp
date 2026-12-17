@@ -50,16 +50,22 @@ async def optimize_portfolio_default(
        "optimizer_results": {"mvo": {...weights+diagnostics}, "hrp": {...}, "mcvar": {...}},
        "risk_profiles": {"profiles": [...], "recommended": "..."},  # present only when status == "OK"
        "dropped": [...],   # in-universe but insufficient price history
-       "missing": [...]}   # not in the covered universe
+       "missing": [...],   # not in the covered universe
+      "notice": "..."}    # not-investment-advice notice
+
+    Not investment advice: every user gets the same output, which does not consider
+    their finances, goals or risk. The result's `notice` says so and states that
+    Flexreport is not paid to promote and holds no positions in what it covers; pass
+    it on with any answer built from this result.
     """
-    return _ok(await _send(
+    return OptimizeResult.model_validate(_ok(await _send(
         ctx, "POST", "/optimize-symbols-non-llm",
         json={
             "symbols": symbols,
             "risk_tolerance": risk_tolerance,
         },
         require_auth=False,
-    ))
+    )))
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Optimize Portfolio (LLM-Curated)", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
@@ -83,6 +89,12 @@ async def optimize_portfolio(
 
     Asynchronous: returns {"task_id": ..., "status": "PENDING", "supported": [...],
     "not_supported": [...]}. Poll `task_id` with `get_task_status` until SUCCESS.
+    With `delivery="email"` the finished result is also emailed to the signed-in user.
+
+    Not investment advice: the weights are the same model output any user would get
+    for these tickers and do not consider the user's finances, goals or risk. Say so
+    when presenting them; Flexreport is not paid to promote and holds no positions in
+    what it covers.
     """
     return _ok(await _send(
         ctx, "POST", "/optimize-symbols",
@@ -103,7 +115,7 @@ async def get_stock_picks(
                           "\"value_quality\"); omit for picks across all strategies."),
     ] = None,
 ) -> StockPicksResult:
-    """Fetch the latest LLM-selected stock picks (current rebalance holdings).
+    """Fetch the latest LLM-selected stock picks (current rebalance holdings) — model signals, not advice.
 
     Returns `picks`, the holdings selected for the most recent rebalance date — the names
     the backend's strategies are currently positioned in. Each pick is a record (ticker,
@@ -115,6 +127,11 @@ async def get_stock_picks(
     For how the strategies have ACTUALLY performed since inception (the realized track
     record of the book as held), use `get_strategy_performance_summary` /
     `get_strategy_track_record` instead.
+
+    Not investment advice: every user gets the same output, which does not consider
+    their finances, goals or risk. The result's `notice` says so and states that
+    Flexreport is not paid to promote and holds no positions in what it covers; pass
+    it on with any answer built from this result.
     """
     params = {"strategy_name": strategy_name} if strategy_name else None
     picks = _ok(await _send(
@@ -152,6 +169,11 @@ async def get_strategy_performance_summary(
 
     Drill into one book's full daily series with `get_strategy_track_record`, or its
     per-trade adds/drops with `get_strategy_swaps`.
+
+    Not investment advice: every user gets the same output, which does not consider
+    their finances, goals or risk. The result's `notice` says so and states that
+    Flexreport is not paid to promote and holds no positions in what it covers; pass
+    it on with any answer built from this result.
     """
     rows = _ok(await _send(
         ctx, "GET", "/get-strategy-performance-summary",
@@ -190,11 +212,16 @@ async def get_strategy_track_record(
     Backend returns 404 when the chosen book has no performance history yet. For the
     cross-book leaderboard use `get_strategy_performance_summary`; for the current
     holdings themselves use `get_stock_picks`.
+
+    Not investment advice: every user gets the same output, which does not consider
+    their finances, goals or risk. The result's `notice` says so and states that
+    Flexreport is not paid to promote and holds no positions in what it covers; pass
+    it on with any answer built from this result.
     """
-    return _ok(await _send(
+    return StrategyTrackRecordResult.model_validate(_ok(await _send(
         ctx, "GET", "/get-strategy-track-record",
         params={"strategy_name": strategy_name, "book": book, "amount": amount},
-    ))
+    )))
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Strategy Swap Ledger", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
@@ -219,8 +246,13 @@ async def get_strategy_swaps(
     net_swap_value_add}}.
 
     For the book-level return series use `get_strategy_track_record`.
+
+    Not investment advice: every user gets the same output, which does not consider
+    their finances, goals or risk. The result's `notice` says so and states that
+    Flexreport is not paid to promote and holds no positions in what it covers; pass
+    it on with any answer built from this result.
     """
-    return _ok(await _send(
+    return StrategySwapsResult.model_validate(_ok(await _send(
         ctx, "GET", "/get-strategy-swaps",
         params={"strategy_name": strategy_name},
-    ))
+    )))

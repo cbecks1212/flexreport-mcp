@@ -2,7 +2,7 @@
 name: stock-screener
 title: Stock screener: find new opportunities
 appendices: triage.md, worker.md
-description: Find new stock opportunities from live events crossing the wire (a pasted event, "what's moving", watching the stream) or an ad-hoc screen ("small-cap software with accelerating revenue", "pitch me new longs in industrials", "oversold quality large caps"). Also for idea-shaped questions about today's flow ("any upgrades that point to an idea?", "anything actionable in today's earnings?") and for "is this event an opportunity?". A multistep screener: source candidates, triage them, research the survivors one symbol at a time, rank them Pursue / Watch / Pass.
+description: Find new stock opportunities from live events crossing the wire (a pasted event, "what's moving", watching the stream) or an ad-hoc screen ("small-cap software with accelerating revenue", "pitch me new longs in industrials", "oversold quality large caps"). Also for idea-shaped questions about today's flow ("any upgrades that point to an idea?", "anything actionable in today's earnings?") and for "is this event an opportunity?". A multistep screener: source candidates, triage them, research the survivors one symbol at a time, rank them Pursue / Watch / Pass. The rankings are general information, not investment advice.
 ---
 
 # Stock screener
@@ -129,6 +129,8 @@ Data gaps: <only if any>.  Report: <age, fresh/stale>.
 Start with the take, not with process ("I fetched the workflow...", "Let me..."). Don't paste presigned report URLs into cards: give the report's age, and offer the link.
 
 Close with the **funnel** (how many names at each step), then **Screened out:** one line per dropped name and reason, then the filters or event types you used, so the user can rerun or tighten the screen.
+
+End every answer with this line, word for word: *Not investment advice: these rankings are general information from public data, not a recommendation for your own money. Flexreport is not paid to promote any company it covers and holds no positions in them.*
 
 ## Live loop
 
