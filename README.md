@@ -195,6 +195,8 @@ Tools: `explore_data_catalogue` (transcripts, fundamentals, estimates), `trace_d
 
 `tools/list` is lean by default: it leaves out each tool's `outputSchema` and pydantic's auto-generated `title` keys. Results still carry `structuredContent`. Connect to `/mcp?schemas=full` to get the full schemas.
 
+Each tool description says what the tool does, when to call it and its limits. How to read a result, and which call comes next, rides on the result itself: tools registered with `@guide(...)` (in `core.py`) append a short reading guide as one extra text block, leaving `structuredContent` unchanged.
+
 ## Code layout
 
 ```

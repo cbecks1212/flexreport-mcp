@@ -46,79 +46,15 @@ async def schedule_task(
     ] = "email",
     description: Annotated[Optional[str], Field(description="Optional human-readable note saved with the workflow.", max_length=500)] = None,
 ) -> ScheduleWorkflowResult:
-    """Save a multi-step WORKFLOW (upsert by `name`) and attach a recurring cron
-    schedule for its delivery.
+    """Save a 1-8 step workflow and a recurring cron that runs it on Flexreport's servers and EMAILS each run's output to the signed-in user (or keeps it for the dashboard). Upserts by `name`. Use it for platform calls delivered repeatedly ("every weekday morning pull 8-K releases, screen for cheap large-caps, and email me the overlaps"); one-off requests call the tools directly. Earnings tracking: get_workflow("earnings-tracker") first, which builds the steps and cron. A "feed" or recurring file is draft_custom_dataset, not this.
 
-    Tracking companies through earnings ("track X's earnings", "keep me posted on
-    X's report")? Call get_workflow("earnings-tracker") first: it builds the tracker
-    steps and cron for you.
+    Steps: `fetch` (an allowlisted endpoint), `transform` (an instruction over all prior results; end with one, since the last step's output is delivered), or `tool` (a pinned Flexreport tool whose arguments a model fills at fire time from prior results, up to `max_calls`, 1-5).
 
-    Use this when the user wants a sequence of platform calls delivered ON A
-    SCHEDULE / repeatedly (e.g. "every weekday morning pull 8-K releases, screen
-    for cheap large-caps, and email me the overlaps as a table"). For a ONE-OFF
-    request, call the corresponding tools directly instead. A request worded as a
-    "datafeed" / "feed" / recurring file is draft_custom_dataset, not this — even
-    with summary columns, since stored summaries are ordinary dataset columns.
+    Allowlisted tools: stream_events, situate, list_realtime_events, get_company_snapshot, get_event_ontology, get_latest_report, the market-data tools (technicals, intraday, after-hours, predict_earnings_move, is_market_open), the earnings, estimate, rating and insider tools, company_financials, company_s1, list_s1_sections, trace_data_sources, the transcript and IR-document tools, the 13F tools, sector price and volume performance, list_sub_industries, the strategy tools and list_options. Expensive (max_calls=1, at most 2 per workflow): explore_data_catalogue, explore_data_coverage, generate_report_for_stock, generate_research_report, optimize_portfolio, optimize_portfolio_default.
 
-    `steps` (shape in the parameter description): a transform applies its
-    instruction to the accumulated results of ALL prior steps (e.g. "intersect the
-    two event sets by symbol and build a table"), and each step's `label` keys its
-    result. The LAST step's output is what gets delivered, so end table/summary
-    workflows with a transform.
+    Fetch endpoints, `params` as in the matching tool: POST get-realtime-events, list-upcoming-earnings-announcements, predict-earnings-announcement-move, data-catalogue-exploration; GET (scalar params) get-company-snapshot, get-stock-picks, get-strategy-performance-summary, get-strategy-track-record, get-strategy-swaps, list-tickers, list-realtime-event-options, get-sectors, get-sub-industries. Expensive (max 2; cron with a literal minute and at most 4 literal hours): generate-research-report, create-full-report (replaces the symbol's report each run), optimize-symbols, optimize-portfolio, list-optimized-stock-picks. Anything else is a 422 at save time.
 
-    A TOOL step pins a Flexreport tool; at fire time a model fills in its arguments
-    from the prior results by following `params_instruction`, and runs up to
-    `max_calls` calls (1-5, default 3). Use it when a step must follow the day's data,
-    e.g. "one get_company_snapshot call per symbol the previous transform kept".
-    All calls are planned before the first one runs, and identical calls run once.
-    Allowlisted tools: stream_events (each call listens up to 55 s), situate,
-    list_realtime_events, get_company_snapshot, get_company_event_web,
-    get_event_ontology, get_latest_report; get_technical_indicator_data,
-    get_technical_snapshot, detect_intraday_outlier_jumps, get_aftermarket_data,
-    predict_earnings_move, is_market_open; list_earnings_announcements,
-    get_earnings_history, get_earnings_season_cohort, get_analyst_estimates,
-    get_analyst_rating_actions, get_analyst_rating_summary, get_insider_transactions,
-    get_insider_activity_summary; company_financials, company_s1, list_s1_sections,
-    trace_data_sources; get_transcript_analysis, get_transcript_guidance,
-    get_document_section; list_ir_documents, list_ir_documents_season,
-    get_ir_document_analysis, get_ir_document_content, get_ir_financial_tables;
-    get_13f_position_changes, get_13f_ownership_by_manager_type,
-    get_13f_cik_allocation; get_sector_price_performance,
-    get_sector_volume_performance, list_sub_industries; get_stock_picks,
-    get_strategy_performance_summary, get_strategy_track_record, get_strategy_swaps,
-    list_options; and, EXPENSIVE (max_calls=1, counted in the 2-per-workflow cap):
-    explore_data_catalogue, explore_data_coverage, generate_report_for_stock,
-    generate_research_report, screen_stocks, optimize_portfolio,
-    optimize_portfolio_default.
-
-    Allowlisted fetch endpoints (anything else is rejected with a 422 at save
-    time; `params` takes the same keys as the matching tool):
-
-    - POST, JSON-body params: "get-realtime-events" (`list_realtime_events`),
-      "list-upcoming-earnings-announcements" (`list_earnings_announcements`),
-      "predict-earnings-announcement-move" ({"symbols": [...]}),
-      "data-catalogue-exploration" ({"query": "..."}).
-    - GET, scalar query params only (no lists/dicts): "get-company-snapshot"
-      (requires {"symbol": "..."}), "get-strategy-performance-summary",
-      "get-strategy-track-record", "get-strategy-swaps", "get-stock-picks",
-      "list-tickers", "list-realtime-event-options", "get-sectors",
-      "get-sub-industries".
-    - EXPENSIVE — max 2 per workflow, and the cron must use a literal minute and
-      at most 4 literal hours (no sub-hourly / "*" fields):
-      "generate-research-report" ({"query": "..."}),
-      "create-full-report" (writes a new note every run, a few minutes, replacing
-      the symbol's report; {"ticker": "..."} for the standard note;
-      add "user_override": true plus the shaping lists `generate_report_for_stock`
-      takes — financial_items, ratios, as_reported_financial_items, revenue_segment,
-      technical_analysis_items, estimate_items, institutional_ownership CIKs — for a
-      custom one; the backend rejects the lists without the switch),
-      "optimize-symbols", "optimize-portfolio", "list-optimized-stock-picks".
-
-    Each user may hold at most 10 active schedules.
-
-    Returns `status` 201 (created) or 200 (updated) with `workflow_id` and
-    `task_name` ("wf:{email}:{name}"), the key that `list_scheduled_tasks` shows
-    and `delete_scheduled_task` takes.
+    Max 10 active schedules per user. Returns 201 (created) or 200 (updated) with `workflow_id` and `task_name` ("wf:{email}:{name}"), the key list_scheduled_tasks shows and delete_scheduled_task takes.
     """
 
     workflow: dict[str, Any] = {

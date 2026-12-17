@@ -9,7 +9,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from core import mcp, _send, _ok
+from core import guide, mcp, _send, _ok
 from schemas.data_exploration import (
     CompanyFinancialsResult,
     CompanyS1Result,
@@ -33,6 +33,17 @@ FinancialType = Literal["edgar_quarterly_financials", "edgar_annual_financials",
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Company Financial Statements", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""
+    TABLES (`financial_type`): edgar_quarterly_financials (default, standardized quarterly), edgar_annual_financials, edgar_10q_financials / edgar_10k_financials (as filed, XBRL concepts with accession and filing_url), edgar_eight_k (8-K tables), edgar_financials_yoy_change_m (YoY change per line item), ratios_ttm_latest_v (latest TTM ratios and key metrics, one row per ratio, with peer_avg and industry_avg), ratios_ttm (daily history of the same values). In a situate result, these tables' relation cards list company_financials in `read_by`: when one refreshed for the event, call this with financial_type=<that table>.
+
+    Rows come back newest period first. A standardized row is {date, fiscal_year, period, reported_currency, filing_date, accepted_date, symbol, statement, line_item, value, mapping, last_updated}; `mapping` holds the accession, filing date, XBRL inputs and formula. netIncome appears TWICE per quarter (income statement and cash flow statement): read the `statement` column.
+
+    RATIO TABLES: rows are {symbol, ratio, value, as_of_date, last_updated} (+ peer_avg, industry_avg on ratios_ttm_latest_v). About 99 ratios per symbol: pass line_items with ratio names. They are not read from a filing, so trace_data_sources does not cite them. Compare with the sector via get_sector_valuation.
+
+    STALE YoY: treat edgar_financials_yoy_change_m as stale unless its current_period matches the latest date in edgar_quarterly_financials; otherwise compute the change from the 5 quarters there.
+
+    CITE A ROW: trace_data_sources(relation=<this financial_type>, keys=[{"symbol": "MAR", "date": "2026-09-30", "statement": "income statement", "line_item": "epsDiluted"}]) returns the 10-Q / 10-K and its sec.gov link. For the YoY table the keys are symbol, line_item and current_period. Never pull unfiltered as-filed rows "for provenance". A non-filer has no EDGAR rows: situate's `source_routing` says which side a company is on.
+""")
 async def company_financials(
     ctx: Context,
     symbol: Annotated[str, Field(description="Covered ticker, e.g. \"MAR\".")],
@@ -64,59 +75,11 @@ async def company_financials(
                           "Not allowed for edgar_eight_k.", max_length=50),
     ] = None,
 ) -> CompanyFinancialsResult:
-    """A company's EDGAR financial statements, read directly — the targeted tool for "what did X report", revenue / EPS / margins / cash flow by quarter or year, and the tables a financials_release refreshes.
+    """One company's EDGAR financial statements, read directly and synchronously: standardized quarterly or annual statements, the facts as filed in 10-Qs and 10-Ks (with accession and filing link), 8-K financial tables, year-over-year change, and trailing-twelve-month ratios (latest, with peer and industry averages, or daily history). The tool for "what did X report" and the tables a financials_release refreshes; prefer it over explore_data_catalogue for one company.
 
-    ===> Prefer this over explore_data_catalogue for one company's reported statements:
-    it is synchronous, takes seconds, and returns the rows directly. In a `situate`
-    result the relation cards of these six tables list it in `read_by`: when one of them
-    refreshed for the event (a same_chain_run edge to it in the web), call this with
-    financial_type=<that table>.
+    Always pass `line_items`: unfiltered as-filed pulls cost 28K-108K tokens. `limit` counts periods (1-12, default 5, which includes the year-ago quarter). The YoY table refreshes after the call transcript and at 19:00 ET, so on a print's evening it can still show the prior quarter.
 
-    TABLES (`financial_type`, each value is the table name):
-      edgar_quarterly_financials (default)  standardized quarterly statements
-      edgar_annual_financials               standardized annual statements
-      edgar_10q_financials / edgar_10k_financials
-                                            the facts AS FILED (XBRL concepts) with
-                                            accession and filing_url
-      edgar_eight_k                         financial tables extracted from 8-Ks
-      edgar_financials_yoy_change_m         year-over-year change per line item
-      ratios_ttm_latest_v                   latest trailing-twelve-month ratios and key
-                                            metrics, one row per ratio, with peer_avg
-                                            and industry_avg
-      ratios_ttm                            the daily history of the same TTM values
-
-    RATIO TABLES (ratios_ttm_latest_v, ratios_ttm): rows are {symbol, ratio, value,
-    as_of_date, last_updated}, plus peer_avg and industry_avg on ratios_ttm_latest_v.
-    These are TTM values that are not read from a filing, so trace_data_sources does not
-    cite them. Unlike the EDGAR tables they also cover non-SEC filers. A symbol has about
-    99 ratios: pass line_items with ratio names. FLOW: compare a company's ratios with its
-    sector via get_sector_valuation.
-
-    PASS line_items. The standardized tables hold dozens of line items per period, the
-    as-filed tables hundreds of facts: an unfiltered edgar_10q_financials pull cost
-    28K-108K tokens in testing and was only ever made "for provenance". It is never
-    needed for that — cite a row with `trace_data_sources` (below) instead.
-
-    Rows come back newest period first. A standardized row is {date, fiscal_year, period,
-    reported_currency, filing_date, accepted_date, symbol, statement, line_item, value,
-    mapping, last_updated}; `mapping` holds the accession, filing date, XBRL inputs and the
-    formula. netIncome appears TWICE per quarter — once from the income statement, once
-    from the cash flow statement; read the `statement` column.
-
-    STALE YoY: edgar_financials_yoy_change_m refreshes after the transcript arrives and at
-    19:00 ET on weekdays, so on the evening of a print it can still show the PRIOR quarter.
-    Treat it as stale unless its current_period matches the latest date in
-    edgar_quarterly_financials, and compute the change from the 5 quarters there instead.
-
-    CITE A ROW: trace_data_sources(relation=<this financial_type>, keys=[{"symbol": "MAR",
-    "date": "2026-09-30", "statement": "income statement", "line_item": "epsDiluted"}])
-    returns the 10-Q / 10-K and its sec.gov link. For the YoY view the keys are symbol,
-    line_item and current_period.
-
-    US SEC filers only (the EDGAR side); a non-filer has no rows here — situate's
-    `source_routing` says which side a company is on. A 404 means the symbol is not
-    covered (onboard_symbol), a 422 a bad argument. Requires auth (your MCP client
-    attaches the OAuth bearer automatically).
+    US SEC filers only (ratios also cover non-filers). 404 = symbol not covered (see onboard_symbol), 422 = bad argument. The result carries a `guide`: row shape, the stale-YoY check and how to cite a row.
     """
     body: dict[str, Any] = {"symbol": symbol.strip().upper(), "financial_type": financial_type, "limit": limit}
     items = [i.strip() for i in line_items or [] if i and i.strip()]
@@ -250,6 +213,17 @@ async def list_s1_sections(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Explore Data Catalogue", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
+@guide("""
+    Poll the single task_id with get_task_status until SUCCESS (the result is a plain dict; there is NO nested task to chase). A task still PENDING after a couple of minutes is normal: keep polling. On SUCCESS, `result` is:
+      {"user_query": "...", "delivery": "dashboard", "results": {"<query name>": {"description": "...", "columns": [...], "rows": [...the FULL result set...], "row_count": N}, ...}}
+    `rows` is NOT sampled or truncated (`row_count` matches len(rows)), so totals are the real ones. Render each entry as a chart or table. If the request can't be served from the platform's data, `result` carries a `validation_status` of "REJECTED" with a reason: relay that rather than retrying blindly.
+
+    Each entry ALSO carries `query_token`: the planned SQL sealed into an opaque token. Never display it; its one use is save_user_query, which stores the tokens so run_saved_query can replay this exact request in seconds, or re-ask it for another company, filer or window through the placeholder twin the backend authors on save.
+
+    CITE WHAT YOU PUBLISH: rows may carry `_source_*` columns (`_source_url`, `_source_filed_at`, `_source_document_id`, `_source_citations`) and the response a `sources` block naming each relation, its grain, and whether it is `traceable` per "row" or only as a "cohort". That is the provenance of the numbers: quote `_source_url` when the user asks where a figure came from. For anything you are about to publish, or the moment they ask for the filing, the quote or "how do you know", pass `sources.relations[].relation` plus each row's identifying columns (the grain AND its date) to trace_data_sources, which resolves them to the source document, section or verified quote. get_document_section then opens the exact speaker turn a transcript citation points at.
+
+    EVENT-DRIVEN QUESTIONS (a print, a 13F move, a downgrade, a news item): consult get_event_ontology(event_type=...) or situate's table cards before writing the query, and name the relations from `entails.<layer>` in the query text (prefer gold / analysis relations over base tables). Skip any relation whose refreshed_by[].schedule[].next_run_at is after the event: it does not hold the event yet and would show the prior period as if it were the reaction.
+""")
 async def explore_data_catalogue(
     ctx: Context,
     query: Annotated[
@@ -258,105 +232,17 @@ async def explore_data_catalogue(
                           "margins trended over the past 8 quarters?\"."),
     ],
 ) -> TaskDispatch:
-    """Explore Flexreport's data platform with an OPEN-ENDED question — designed to handle many research based or open ended questions, enabling interactive EDA.
+    """Open-ended research over Flexreport's data platform: plans and runs queries against the data catalogue from a plain-English question, and returns full result sets to render as charts and tables. Asynchronous: returns a task_id; poll get_task_status (usually about a minute, up to ~5). 20 runs per hour per user.
 
-    ===> ONE company's reported statements (revenue, EPS, margins, cash flow by quarter
-    or year, what a 10-Q / 10-K / 8-K reported) are a direct read: `company_financials`,
-    synchronous, seconds — not a multi-minute job here.
+    Before running it:
+    - One company's reported statements: company_financials (synchronous, seconds).
+    - Check list_saved_queries. A saved row of the same shape (match on `metadata`, skip `stale` rows) replays with run_saved_query in seconds, without using this budget.
+    - Event-driven questions: call situate(symbols=[...]) first, and name only tables that have refreshed since the event.
+    - Enumerations: list_options. Coverage counts: explore_data_coverage.
 
-    ===> BEFORE running this, call `list_saved_queries` and match the question against
-    the saved rows — on each row's `metadata` (`summary`, `parameters`, `datasets`),
-    not on the `user_request` label, skipping any row marked `stale`. A row of the
-    same SHAPE — same metric, same window, only the company / filer / date / count
-    differs (saved: "the past 8 quarters of sales for TGT"; asked now: "KSS's last 8
-    quarters of sales") — is answered by `run_saved_query(query_tokens=<that row's
-    query_placeholder>, values={...}, max_rows=500)` in seconds, the values keyed by
-    `metadata.parameters`: the backend re-aims the saved queries at the new entities,
-    no planning job, no draw on the 20/hour budget. An EXACT repeat replays the row's
-    `queries` tokens as saved. Only when nothing saved fits, or the replay answers 422
-    (the request could not be mapped onto the saved slots), run this tool.
+    Run it on its own. generate_research_report is a separate, later step, only when the user explicitly asks for a full report. Once the results are shown, offer once to save the request with save_user_query.
 
-    ===> AFTER the exploration completes and the results are shown, offer ONCE to save
-    it with `save_user_query`: tell the user the request can then be re-run exactly
-    (same queries, live data) OR re-asked for other companies, filers, or windows in
-    seconds. Offer when the exploring is done, not mid-iteration, and never save by
-    reflex.
-
-    ===> For anything EVENT-DRIVEN about a company (a print, a filing, a 13F move,
-    news, "what happened"), call `situate(symbols=[...])` first: its table cards say
-    which relations HAVE refreshed since the event and which tool reads each
-    (`read_by`) — use that tool when it is not this one, and name only refreshed
-    relations in this tool's `query`. Otherwise:
-
-    ===> THE DEFAULT, FIRST-STEP tool whenever the user wants to EXPLORE the data or
-    understand a topic from the data (e.g. "use Flexreport to explore...", "how are
-    small caps doing — explore the data", "how have semiconductor margins trended?").
-    It validates the request, plans queries against the data catalogue, runs them, and
-    returns the raw result sets to render as INTERACTIVE CHARTS AND TABLES on the
-    dashboard. Coverage questions are NOT this tool: for an enumeration ("which
-    symbols / sectors / indicators are available?", "is X covered?") use
-    `list_options` — instant, no async job; for a coverage COUNT or breakdown ("how
-    many symbols are in the investor relations dataset?", "what's the count by
-    sector?") use `explore_data_coverage`, the dedicated public tool. Reach for THIS
-    tool when the user wants the DATA itself — values, history, trends, comparisons.
-
-    *** RUN THIS BY ITSELF FIRST. DO NOT ALSO LAUNCH `generate_research_report` FOR THE
-    SAME QUESTION. *** These two tools are SEQUENTIAL STEPS, never parallel:
-      1. `explore_data_catalogue` (this tool) — the LEAN route: a validate -> plan -> run
-         pipeline with no report-rendering step. Usually finishes in about a minute, but
-         run time varies with the tables queried and can reach ~5 minutes. Poll it, SHOW
-         the user the resulting charts/tables, and let them iterate.
-      2. `generate_research_report` — the slow (~10-12 min), professional analyst-grade
-         deep-dive. Reach for it ONLY LATER, AFTER the user has seen the exploration and
-         EXPLICITLY asks for the full report. Firing both at once wastes a ~10-min job,
-         burns the 20/hour budget, and produces confusing duplicate polling.
-    There is no `delivery` argument here: results always go to the dashboard so the user
-    can interact with them. The job is rate-limited to 20/hour per user server-side.
-
-    Asynchronous: returns {"task_id": "...", "status": "PENDING"}. Poll a SINGLE task
-    with `get_task_status` until SUCCESS (the result is a plain dict — there is NO nested
-    task to chase). Expect roughly 1-5 minutes depending on the tables queried — a task
-    still PENDING after a couple of minutes is normal, so keep polling. On SUCCESS,
-    `result` is:
-      {"user_query": "...", "delivery": "dashboard",
-       "results": {"<query name>": {"description": "...", "columns": [...],
-                                     "rows": [...the FULL result set...],
-                                     "row_count": N}, ...}}
-    `rows` is NOT sampled — it carries every row (`row_count` matches len(rows)), so
-    charts/tables reflect the whole population.
-
-    Each entry ALSO carries `query_token`: the planned SQL sealed into an opaque token.
-    It is not readable and never for display — its one use is `save_user_query`, which
-    stores the tokens so `run_saved_query` can replay THIS EXACT request later in
-    seconds instead of re-planning it. Saving also makes the backend author a
-    PLACEHOLDER twin of each query plus a `metadata` slot schema, so the same request
-    can be re-asked for another company, filer, or window by passing typed `values`
-    for those slots. That is what to offer once the exploring is done (see the top of
-    this docstring); a saved row also spares the 20/hour budget.
-
-    CITE WHAT YOU PUBLISH: a result's `columns`/`rows` may carry `_source_*` columns —
-    `_source_url`, `_source_filed_at`, `_source_document_id`, `_source_citations` —
-    alongside a `sources` block naming each relation, its grain, and whether it is
-    `traceable` per "row" or only as a "cohort". That is the provenance of the numbers,
-    not padding: quote `_source_url` when the user asks where a figure came from, and for anything
-    you are about to publish — or the moment they ask for the filing, the quote, or
-    "how do you know" — pass `sources.relations[].relation` plus each row's
-    identifying columns (the grain AND its date) to `trace_data_sources`, which
-    resolves them to the source document, the
-    section, or the verified quote behind the number. `get_document_section` then opens
-    the exact speaker turn a transcript citation points at.
-
-    Render each entry as a chart/table for the user. If the request can't be served from
-    the platform's data, `result` instead carries a `validation_status` of "REJECTED"
-    (with a reason) — relay that rather than retrying blindly.
-
-    EVENT-DRIVEN QUESTIONS: when the question is about something that just HAPPENED
-    (an earnings print, a 13F move, a downgrade, a news item), consult
-    get_event_ontology(event_type=...) BEFORE writing the query and name the relations
-    from its `entails.<layer>` in the query text (prefer gold / analysis relations over
-    base tables). Skip any relation whose refreshed_by[].schedule[].next_run_at is
-    after the event — it does not hold the event yet and the query will show the prior
-    period as if it were the reaction.
+    The result carries a `guide`: the result shape, citing sources with trace_data_sources, and what a REJECTED validation means.
     """
     return _ok(await _send(
         ctx, "POST", "/data-catalogue-exploration",
@@ -365,6 +251,11 @@ async def explore_data_catalogue(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Explore Data Coverage", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
+@guide("""
+    Poll the single task_id with get_task_status until SUCCESS (the result is a plain dict; there is NO nested task to chase). A task still PENDING after a couple of minutes is normal: keep polling. On SUCCESS, `result` is:
+      {"user_query": "...", "delivery": "dashboard", "results": {"<query name>": {"description": "...", "columns": [...], "rows": [...the FULL result set...], "row_count": N}, ...}}
+    `rows` is NOT sampled or truncated (`row_count` matches len(rows)), so totals are the real ones. Render each entry as a chart or table. If the request can't be served from the platform's data, `result` carries a `validation_status` of "REJECTED" with a reason: relay that rather than retrying blindly.
+""")
 async def explore_data_coverage(
     ctx: Context,
     query: Annotated[
@@ -373,51 +264,11 @@ async def explore_data_coverage(
                           "symbols in the investor relations dataset, broken out by sector\"."),
     ],
 ) -> TaskDispatch:
-    """Answer a question about WHAT THE PLATFORM COVERS — how many symbols a dataset holds, broken down any way you like.
+    """What the platform covers: counts and breakdowns of which symbols carry a dataset (IR decks, transcripts, 13F, insider trades, estimates...), by sector, industry, country, market cap or year, and how far history goes. Public at the backend: coverage questions are never plan- or quota-gated, so never tell the user one needs an upgrade.
 
-    ===> THE TOOL for coverage COUNTS and BREAKDOWNS: "how many symbols are covered in
-    the investor relations dataset?", "what's that count by sector — how many tech
-    names?", "how many companies have earnings transcripts / 13F ownership / insider
-    activity / analyst estimates?", "how far back does the fundamentals history go?",
-    "what's your UK coverage by sector?". It plans queries over BOTH the catalogue's
-    own metadata and the datasets themselves, so it can count what no enumeration
-    endpoint knows: which symbols actually carry a PARTICULAR dataset, grouped by
-    sector, industry, country, market cap, or year.
+    Use it for coverage COUNTS ("how many companies have transcripts?", "UK coverage by sector?"). A LIST of what exists ("which sectors are available?", "is X covered?") is list_options; the DATA itself is explore_data_catalogue. Never answer a coverage count from memory, from the headline universe figures, or by counting a list_options payload.
 
-    PUBLIC at the backend — no account, plan, or entitlement is needed to answer a
-    coverage question, by design: a prospect evaluating the platform should be able to
-    ask what it covers. (The MCP connection itself still carries the client's OAuth
-    session — that gate is transport-wide, not this tool's.) Never treat a coverage
-    question as plan-gated or quota-gated, and never tell the user it needs an upgrade.
-
-    Pick between the three coverage-adjacent routes by what the answer looks like:
-      - a LIST of what exists ("which sectors / indicators are available?", "is X
-        covered?") -> `list_options`. Instant, no async job.
-      - a COUNT or breakdown of coverage -> THIS tool.
-      - the DATA itself (values, history, trends, comparisons) ->
-        `explore_data_catalogue`.
-    Do NOT answer a coverage count from memory, from the "2,900+ companies / ~420
-    indices" headline figures, or by eyeballing the length of a `list_options`
-    payload — those are universe-wide totals and say nothing about per-dataset
-    coverage. Run this tool.
-
-    There is no `delivery` argument: results always go to the dashboard so the user can
-    interact with them. Rate-limited to 20/hour server-side.
-
-    Asynchronous: returns {"task_id": "...", "status": "PENDING"}. Poll a SINGLE task
-    with `get_task_status` until SUCCESS (the result is a plain dict — there is NO
-    nested task to chase). Expect roughly 1-5 minutes depending on the tables queried —
-    a task still PENDING after a couple of minutes is normal, so keep polling. On
-    SUCCESS, `result` is:
-      {"user_query": "...", "delivery": "dashboard",
-       "results": {"<query name>": {"description": "...", "columns": [...],
-                                     "rows": [...the FULL result set...],
-                                     "row_count": N}, ...}}
-    `rows` is NOT sampled or truncated — every bucket of a breakdown comes back
-    (`row_count` matches len(rows)), so the totals you report are the real ones.
-    Render each entry as a chart/table for the user. If the request can't be served
-    from the platform's data, `result` instead carries a `validation_status` of
-    "REJECTED" (with a reason) — relay that rather than retrying blindly.
+    Asynchronous: returns a task_id; poll get_task_status (about 1-5 minutes). Results go to the dashboard. 20 runs per hour.
     """
     return _ok(await _send(
         ctx, "POST", "/data-coverage-exploration",
@@ -476,6 +327,11 @@ def _replay_args(values: Any = None, max_rows: Any = None) -> tuple[dict[str, An
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Run Signed Drilldown Query", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""
+    Returns {"format": "table", "count": N, "rows": [...]}. The node's `signed_query_context` describes what the context rows are. A re-aimed call also returns `parameters` (what was substituted): echo those to the user. The full slot vocabulary of a SAVED row lives in list_saved_queries -> metadata.parameters.
+
+    CITE WHAT YOU PUBLISH: rows may carry `_source_*` columns (`_source_url`, `_source_filed_at`, `_source_document_id`, `_source_citations`) and the response a `sources` block naming each relation, its grain, and whether it is `traceable` per "row" or only as a "cohort". That is the provenance of the numbers: quote `_source_url` when the user asks where a figure came from. For anything you are about to publish, or the moment they ask for the filing, the quote or "how do you know", pass `sources.relations[].relation` plus each row's identifying columns (the grain AND its date) to trace_data_sources, which resolves them to the source document, section or verified quote. get_document_section then opens the exact speaker turn a transcript citation points at.
+""")
 async def get_signed_sql_drilldown(
     ctx: Context,
     encrypted_query_token: Annotated[
@@ -501,49 +357,11 @@ async def get_signed_sql_drilldown(
               ge=1, le=100000),
     ] = None,
 ) -> QueryRowsResult:
-    """Fetch the rows behind an event-web drilldown from its server-minted query token.
+    """Fetch the rows behind a situate event-web node from its server-minted query token: pass the node's `signed_query_url` (or just its `t` parameter) and the rows come back directly, with no query to compose. Rows only, never SQL. In contextual drilldowns the new record is flagged `is_new_record: true` and the other rows are the context to read it against.
 
-    Some web nodes from `situate(symbols=[...])` carry `signed_query_url` in their `fetch` hint —
-    an opaque, tamper-proof link the backend minted for exactly that node. This tool is
-    the zero-planning rung of the chain: no query to compose, the rows come back
-    directly. Pass either the full `signed_query_url` or just its `t` parameter; the
-    URL form is unwrapped automatically. A token that came from a
-    SAVED request rather than the event web belongs to `run_saved_query` instead — same
-    endpoint, but it replays every query in the saved row in one call.
+    `values` (typed slot fill) and `prompt` (plain language) re-aim a placeholder-twin token at other entities. Always pass `max_rows`: a drilldown that fans out to constituents can return tens of thousands of rows.
 
-    Returns {"format": "table", "count": N, "rows": [...]} — rows only, never the
-    underlying SQL. For contextual drilldowns the NEW record is flagged
-    `is_new_record: true` and the remaining rows are the prior/context records to read
-    it against (the node's `signed_query_context` describes what they are).
-
-    CITE WHAT YOU PUBLISH: the rows may carry `_source_*` columns — `_source_url`,
-    `_source_filed_at`, `_source_document_id`, `_source_citations` — and the response a
-    `sources` block naming each relation, its grain, and whether it is `traceable` per
-    "row" or only as a "cohort". That is the provenance of the numbers, not padding:
-    quote `_source_url` when the user asks where a figure came from, and for anything
-    you are about to publish — or the moment they ask for the filing, the quote, or
-    "how do you know" — pass `sources.relations[].relation` plus each row's
-    identifying columns (the grain AND its date) to `trace_data_sources`, which
-    resolves them to the source document, the
-    section, or the verified quote behind the number. `get_document_section` then opens
-    the exact speaker turn a transcript citation points at.
-
-    HTTP 403 means the token is invalid or tampered — do not retry with an altered
-    token; re-run situate for a fresh link instead.
-
-    `values` and `prompt` re-aim a token that is a PLACEHOLDER TWIN at other entities;
-    the response then carries `parameters` (what was substituted) alongside `rows`;
-    echo those to the user. A 422 means the request could not be
-    mapped onto the token's slots. The full slot vocabulary of a SAVED row lives in
-    `list_saved_queries` -> `metadata.parameters`, and replaying a saved row is
-    `run_saved_query`, not this tool.
-
-    An uncapped drilldown that fans out to constituents can return tens of thousands
-    of rows and stall the client for minutes — pass `max_rows`.
-
-    Requires auth (your MCP client attaches the OAuth bearer automatically). A
-    not-authenticated error means the sign-in lapsed; the fix is signing in, never a
-    different token.
+    A token from a saved request belongs to run_saved_query instead. Tokens are minted by the server only: never construct or edit one. 403 = invalid or tampered token (re-run situate for a fresh link); 422 = the request could not be mapped onto the token's slots. Requires sign-in.
     """
     extra, err = _replay_args(values, max_rows)
     if err:
@@ -592,6 +410,21 @@ def _trace_keys(keys: Any) -> tuple[Optional[str], Optional[str]]:
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Trace Numbers To Their Sources", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""
+    KEYS: pass EVERY identifying column the row carries, the reported grain AND the period/date, e.g. [{"symbol": "SNOW", "cik": "0001273087", "date": "2026-06-30"}]. Extra columns are ignored; a missing one is fatal. Grain alone is not always enough: current_institutional_holders_v reports grain [symbol, cik] but joins on `date` too. relation + keys works when you assembled a table across several calls or filtered rows yourself (a token only ever describes one fragment).
+
+    THREE CITATION GRAINS, finest first (you do not choose; the relation decides):
+      - `citations` carrying `quotes`: the passages an analysis row was WRITTEN from, machine-verified against the section text. Quote them verbatim.
+      - `citations` of kind `transcript_section`: a link to ONE numbered speaker turn; get_document_section fetches its text.
+      - `documents`: the whole source document (13F / Form 4 / 8-K / 10-Q / 10-K, a transcript, an IR PDF). The fallback.
+    `providers` names which answered; traceability is derived from the live data model, so trust this response over anything remembered.
+
+    TRACEABLE: "cohort" means the number is a sum over a SET of filings; the response carries `cohort` instead of `documents`, and writing "per this filing, hedge funds own 4.1%" off a cohort row is exactly the failure this field prevents. A `reason` of "no_keys" means a column the join needs was missing from every key object (nearly always the date), not that the number is unsourced: add it and call again.
+
+    company_financials rows: relation = the row's financial_type; keys = symbol, date, statement, line_item for the standardized tables; symbol, line_item, current_period for edgar_financials_yoy_change_m. The as-filed edgar_10q / edgar_10k / edgar_eight_k keys are unresolved (no_keys): cite the standardized row instead, or the as-filed row's own filing_url.
+
+    `column` is needed for a YoY or change relation, where each value column resolves to a different filing (`sources.relations[].per_column` says which). `values` / `prompt` re-aim a placeholder-twin token but cannot change which documents come back for a given set of rows.
+""")
 async def trace_data_sources(
     ctx: Context,
     relation: Annotated[
@@ -635,75 +468,11 @@ async def trace_data_sources(
                           "20). Ask for it when you intend to quote, not by reflex."),
     ] = False,
 ) -> TraceSourcesResult:
-    """Resolve numbers you are holding back to the documents they were read from — the filing, the section, or the verified quote.
+    """Citations: resolve numbers from explore_data_catalogue, run_saved_query, get_signed_sql_drilldown or company_financials rows back to the document they were read from — the filing, the section, or a verified quote. Use it when the user asks "where does that come from?" or "can you cite that?", and before publishing a figure they will act on.
 
-    The CITATION rung of the chain. `explore_data_catalogue`, `run_saved_query` and
-    `get_signed_sql_drilldown` hand back rows; this says where each number CAME FROM.
-    Reach for it whenever the user asks "where does that come from", "which filing",
-    "can you cite that", "how do you know" — and unprompted before you publish a figure
-    they are going to act on.
+    Preferred input: `relation` (from the result's `sources.relations[].relation`) plus `keys`, one object per row to trace, with every identifying column including the period/date. Alternative: an `encrypted_query_token` (a `trace_token`, `query_token` or `signed_query_url`); tokens are server-minted only, never constructed, and never pass SQL. Trace the rows you will cite, not a whole result set.
 
-    TWO WAYS IN, and the FIRST is preferred:
-      1. `relation` + `keys` — `relation` is a name off the result's
-         `sources.relations[].relation`; `keys` is one JSON object per row you want
-         traced. Pass EVERY identifying column the row carries — the reported grain
-         AND the period/date — e.g. [{"symbol": "SNOW", "cik": "0001273087",
-         "date": "2026-06-30"}]. Extra columns are ignored; a missing one is fatal.
-         Grain alone is NOT always enough: the join behind a view can need a column
-         its `grain` does not list (current_institutional_holders_v reports grain
-         [symbol, cik] but joins on `date` too, and keys without it resolve nothing).
-         No token and no SQL, so this is the form
-         that works when you assembled a table across several calls (`run_saved_query`
-         issues one call per saved token, so a token only ever describes a fragment of
-         what you ended up with) or filtered the rows yourself. Trace the rows you will
-         actually cite — a few dozen — not the whole result set.
-      2. `encrypted_query_token` — a `trace_token` from a `sources` block, or the
-         original `query_token` / `signed_query_url`, for the "I have a link and
-         nothing else" case. The URL form is unwrapped automatically. Tokens are minted
-         server-side only: never construct, guess or edit one, and never pass SQL here.
-
-    THREE CITATION GRAINS come back, finest first. Which one answers depends on the
-    relation and you do not choose it — one surface over several stacks:
-      - `citations` carrying `quotes` — the passages an analysis row was actually
-        WRITTEN from, with quotes machine-verified against the section text. The
-        strongest evidence in the system; quote these verbatim.
-      - `citations` of kind `transcript_section` — a link to ONE numbered speaker turn
-        of an earnings call. `get_document_section` fetches that turn's text.
-      - `documents` — the whole source document (SEC 13F / Form 4 / 8-K / 10-Q / 10-K,
-        an earnings-call transcript, an IR PDF) a number was read from. The fallback,
-        and available wherever lineage reaches a document at all.
-    `providers` names which of those answered, and every relation's traceability is
-    derived from the live data model — a redefined view re-derives its own on the next
-    refresh, so trust this response over anything remembered.
-
-    READ `traceable` BEFORE YOU WRITE. "row" means each row maps to one document and
-    may be cited that way. "cohort" means the number is a sum over a SET of filings:
-    the response carries `cohort` instead of `documents`, only the set can honestly be
-    cited, and writing "per this filing, hedge funds own 4.1%" off a cohort row is the
-    exact failure this field exists to prevent. "none" means the lineage reaches no
-    document — say the number cannot be sourced rather than reaching for a plausible
-    filing. A `reason` of "no_keys" means a column the join needs was missing
-    from every key object — nearly always the period/date — not that the number is
-    unsourced. Add the date and any other identifying column on the row, and re-call.
-
-    `company_financials` rows: relation = the row's financial_type; keys = symbol, date,
-    statement, line_item for the standardized tables, symbol, line_item, current_period
-    for edgar_financials_yoy_change_m. Which keys the as-filed edgar_10q / edgar_10k /
-    edgar_eight_k tables need is unresolved (whole rows return no_keys) — cite the
-    standardized row instead, or quote the as-filed row's own filing_url.
-
-    `column` traces ONE column instead of the whole row — necessary for a YoY or
-    change relation, where each value column resolves to a DIFFERENT filing (the
-    result's `sources.relations[].per_column` says which columns work this way).
-
-    `resolve_passages=True` fetches the speaker turn or filing section text instead of
-    just a link — a link is already a citation. `values` and `prompt` re-aim a
-    placeholder-twin token but cannot change WHICH documents come back for a given set
-    of rows.
-
-    Requires auth (your MCP client attaches the OAuth bearer automatically). A 403 means
-    the token is invalid or tampered — re-fetch the link rather than retrying an altered
-    one; a 422 means neither `relation`+`keys` nor `t` arrived in a usable form.
+    Read `traceable` before writing: "row" = cite per row, "cohort" = only the set of filings can be cited, "none" = say the number cannot be sourced. `column` traces one column (needed for YoY tables); `resolve_passages` returns the passage text. 403 = bad token, 422 = unusable input. The result carries a `guide` to its citation grains.
     """
     token = _query_token(encrypted_query_token) if encrypted_query_token else None
     if not relation and not token:
@@ -744,6 +513,10 @@ async def trace_data_sources(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Source Document Section", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""
+    Returns {"name", "symbol", "year", "quarter", "n", "format": "paragraph", "count", "rows": [{symbol, year, quarter, call_date, section_no, speaker, content}], "highlights": [...], "total_sections": N, "transcript_url": ...}.
+    `content` is the turn's text and `speaker` who said it: attribute the quote to that speaker, never to "the company". `total_sections` bounds `n`; read neighbouring turns (n-1, n+1) when a passage starts mid-answer. `highlights` are quotes the platform's analysis verified against this section; they mark evidence but are not necessarily your passage, so verify your own quote against `content`. `transcript_url` is often null: offer "view the full call" only when it is present.
+""")
 async def get_document_section(
     ctx: Context,
     symbol: Annotated[str, Field(description="Ticker the cited call belongs to, read off the citation.")],
@@ -762,37 +535,9 @@ async def get_document_section(
         Field(description="Whitelisted section source; \"earnings_transcript\" is the only one today."),
     ] = "earnings_transcript",
 ) -> DocumentSectionResult:
-    """Open ONE numbered section of a source document — the exact earnings-call speaker turn a citation points at.
+    """Open ONE numbered section of a source document: the exact earnings-call speaker turn a trace_data_sources or get_transcript_analysis citation points at. Use it to read the passage behind a number before quoting it, and to quote a speaker verbatim.
 
-    The other end of a `trace_data_sources` citation, and the finest grain the platform
-    serves: not the whole call, one turn of it. Use it to read the passage behind a
-    number before quoting it, and to quote a speaker verbatim with the citation intact.
-
-    Every argument comes off the citation you are following — a `transcript_section`
-    citation's URL is `/query-section?name=...&symbol=...&year=...&quarter=...&n=...`,
-    so read the four values out of it rather than deriving them. If you pulled the row
-    from `earnings_call_transcript_sections` yourself you already hold all four
-    (`symbol`, `year`, `quarter`, `section_no`); no text search is needed or wanted.
-
-    *** `year` and `quarter` are the FISCAL period of the CALL, never the calendar
-    quarter a report covers. *** For most covered companies those differ — the call
-    everyone calls "Q2 2026" is stored as FY2026 Q4 for one name and FY2027 Q1 for
-    another. Take the period from the citation, the transcript record, or `call_date`.
-    A 404 here ("no section N for SYM YEARqQ") is almost always this, not a missing
-    call: re-check the period before concluding the transcript is not covered.
-
-    Returns {"name", "symbol", "year", "quarter", "n", "format": "paragraph",
-    "count", "rows": [{symbol, year, quarter, call_date, section_no, speaker,
-    content}], "highlights": [...], "total_sections": N, "transcript_url": ...}.
-    `content` is the turn's text and `speaker` is who said it — attribute the quote to
-    that speaker, never to "the company". `total_sections` bounds `n`, so neighbouring
-    turns (n-1, n+1) are how you read a passage in context when it starts mid-answer.
-    `highlights` are quotes the platform's own analysis pipeline verified against this
-    section; they mark evidence inside it but are NOT necessarily the passage you are
-    citing — verify your own quote against `content`. `transcript_url` is frequently
-    null, so offer "view the full call" only when it is present.
-
-    Requires auth (your MCP client attaches the OAuth bearer automatically).
+    Read all four values off the citation URL (/query-section?name=...&symbol=...&year=...&quarter=...&n=...). `year` and `quarter` are the FISCAL period of the call, never the calendar quarter: the call everyone calls "Q2 2026" can be FY2026 Q4 for one company and FY2027 Q1 for another. A 404 ("no section N") almost always means the wrong period, not a missing call. Requires sign-in.
     """
     symbol = (symbol or "").strip().upper()
     if not symbol:
@@ -817,44 +562,11 @@ async def save_user_query(
                           "returned (a signed URL is unwrapped). Skip entries with no token. Never write SQL."),
     ],
 ) -> SaveQueryResult:
-    """Save the queries an exploration already planned, so the request can be replayed instantly — exactly, or re-asked for other entities.
+    """Save the query tokens an explore_data_catalogue result produced, under the user's own wording, so the request can be replayed with run_saved_query in seconds instead of re-planned (~1-5 min, 20/hour). The backend also authors a placeholder twin of each query, so the same request can later be re-asked for another company, filer or window.
 
-    THE POINT: `explore_data_catalogue` is a full validate -> plan -> run pipeline that
-    re-authors the SQL from scratch on every call (~1-5 min, 20/hour). For a question
-    the user will ask AGAIN — a recurring check, a dashboard they watch, "my usual
-    semis screen" — save the tokens that exploration just produced. `run_saved_query`
-    then re-runs exactly those queries against live data in seconds, with no planning
-    step and no async job to poll. The backend ALSO authors a PLACEHOLDER twin of each
-    saved query (its ticker, CIK list, date, interval, and count lifted into typed
-    slots) plus a `metadata` slot schema naming them, so the same request can later be
-    re-asked for a different company, filer, or window:
-    `run_saved_query(query_placeholder, values={"symbol": "KSS"})`.
+    Offer it once an exploration is done and shown, and save only when the user says yes or clearly wants it again; never by reflex, never for a one-off. Pass the tokens unchanged: never write or edit one.
 
-    WHEN TO CALL: once an exploration is done and shown, offer it — say the request can
-    be re-run exactly or with different values — and save when the user says yes or
-    clearly implies they will want it again. Do NOT save every exploration by reflex,
-    and do not save a one-off.
-
-    Each query token is opaque ciphertext the server minted around the planned SQL.
-    NEVER write, guess, or edit one — a token this backend did not mint cannot be
-    decrypted and fails with 403 at replay time, long after the exploration is gone.
-
-    Owner-scoped: the row belongs to the calling user and is invisible to everyone
-    else. There is NO upsert (unlike `schedule_task`): saving the same request twice
-    creates a SECOND row. Check `list_saved_queries` first and `delete_saved_query` the
-    stale one rather than piling up near-duplicates.
-
-    Returns {"msg": "Successfully saved query: <user_request>", "id": <row id>,
-    "placeholder_status": "PENDING" | "NOT_DISPATCHED", "placeholder_id_to_poll"}. `id` is the delete key.
-    PENDING means the placeholder twins AND the row's `metadata` (its slot schema,
-    summary, and datasets) are being authored — roughly 10 s to 5 minutes, depending on
-    the size of the queries. Until they land, `query_placeholder` and `metadata` are
-    null in `list_saved_queries`, and an exact replay via `queries` works meanwhile.
-    NOT_DISPATCHED means no twins will be authored for this row: it can be replayed
-    exactly but not re-aimed.
-
-    Requires auth (your MCP client attaches the OAuth bearer automatically).
-    Rate-limited 100/min.
+    Owner-scoped. No upsert: saving twice creates a second row, so check list_saved_queries first and delete the stale one. Returns `id` (the delete key) and `placeholder_status`: PENDING (twins and `metadata` arrive in ~10 s to 5 min; exact replay works meanwhile) or NOT_DISPATCHED (exact replay only). 100/min. Requires sign-in.
     """
     tokens = [_query_token(t) for t in query_tokens if t and t.strip()]
     if not tokens:
@@ -866,77 +578,32 @@ async def save_user_query(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="List Saved Data Requests", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""
+    Returns {"count": N, "saved_queries": [{"id", "user_request", "queries", "query_placeholder", "metadata", "created_at", "updated_at"}, ...]}, the caller's rows only.
+    `metadata`:
+      summary        one line with the slots in braces, e.g. "13F positions of {managers} in {symbol}, {date_prior} vs {date_latest}"
+      parameters     [{name, type, description, example}]: the slot schema; these names are the keys of run_saved_query(values=...)
+      entities       {slot: resolved example}: what the row was saved for
+      datasets       the public dataset names the row reads
+      topics         classifier topics
+      result_schema  [{index, summary, slots, columns}]: per query, what its result set holds
+      stale          true when a query no longer plans (checked nightly)
+      run_count, last_run_at
+    Having picked a row:
+      - EXACT repeat (same entities, same window): run_saved_query(query_tokens=<the row's `queries`>).
+      - SAME SHAPE, other values (saved "the past 8 quarters of sales for TGT", asked "KSS's last 8 quarters of sales"): run_saved_query(query_tokens=<the row's `query_placeholder`>, values={...}) keyed by metadata.parameters; add a `prompt` only for slots you cannot type.
+      - Pick WHICH queries to run from `result_schema`, leaving out the `_constituents` companion (7,000-35,000 rows). Always pass `max_rows` (e.g. 500).
+    `query_placeholder` is index-aligned with `queries`. `id` is what delete_saved_query takes. Duplicate `user_request` values are possible (no upsert).
+""")
 async def list_saved_queries(
     ctx: Context,
     limit: Annotated[int, Field(description="Max rows to return, newest first.", ge=1, le=500)] = 50,
 ) -> SavedQueriesResult:
-    """List the data requests you have saved with `save_user_query`, newest first.
+    """The user's saved data requests, newest first. Check here BEFORE running explore_data_catalogue: a row that matches the question, exactly or in shape, answers it in seconds through run_saved_query.
 
-    The entry point to the replay flow: check HERE FIRST, before running
-    `explore_data_catalogue` for any exploration question — a saved row that matches
-    the question, exactly OR in shape, means the answer is seconds away via
-    `run_saved_query` instead of a ~1-5 minute planning job.
+    Match on each row's `metadata` (`summary`, `parameters`, `datasets`), not on the `user_request` label, and skip rows marked `stale`. `metadata` and `query_placeholder` are null until the backend has authored them (~10 s to 5 min after saving): fall back to the label and an exact replay. Tell the user which saved row is reused and which values were substituted. A row close in topic but asking something different is a different question: confirm first.
 
-    Returns {"count": N, "saved_queries": [{"id", "user_request", "queries",
-    "query_placeholder", "metadata", "created_at", "updated_at"}, ...]}, the calling
-    user's rows only.
-
-    MATCH ON `metadata`, NOT ON THE LABEL. `metadata` describes what the row actually
-    asks. It is authored after the save and is null until the placeholder task has run
-    (roughly 10 s to 5 minutes, depending on the size of the queries):
-      `summary`        one line with the slots in braces, e.g. "13F positions of
-                       {managers} in {symbol}, {date_prior} vs {date_latest}: shares,
-                       value, weight, QoQ change"
-      `parameters`     [{name, type, description, example}] — the slot schema, one
-                       vocabulary across every query in the row. These names are the
-                       keys of `run_saved_query(values=...)`.
-      `entities`       {slot: resolved example} — what the row was saved for
-      `datasets`       the public dataset names the row reads (the same names
-                       `explore_data_coverage` reports)
-      `topics`         classifier topics for the saved request
-      `result_schema`  [{index, summary, slots, columns}] — per query, what its result
-                       set holds
-      `stale`          true when a query no longer plans (checked nightly)
-      `run_count`, `last_run_at`
-    Match the user's question against `summary` + `parameters` + `datasets`, NOT
-    against `user_request` — that is only the label the user typed while saving. SKIP
-    any row marked `stale: true`. For a row whose `metadata` has not landed yet, fall
-    back to the label and replay `queries` exactly.
-
-    Having picked a row:
-      - EXACT repeat (same entities, same window) -> `run_saved_query(query_tokens=
-        <the row's `queries`>)`; it replays as saved.
-      - SAME SHAPE, other values (saved "the past 8 quarters of sales for TGT"; asked
-        "KSS's last 8 quarters of sales") -> `run_saved_query(query_tokens=<the row's
-        `query_placeholder`>, values={...})`, the values keyed by
-        `metadata.parameters`; add a `prompt` only for slots you cannot type.
-      - Pick WHICH of the row's queries to run from `result_schema`: the ones that
-        answer the question, leaving the `_constituents` companion out — it is a
-        7,000-35,000 row payload. Pass `max_rows` (e.g. 500) whatever you run.
-      - TELL THE USER which saved row is being reused (its `summary` and `entities`)
-        and which values were substituted (the replay's `parameters`).
-    A row that is merely close in TOPIC but asks a different thing is a DIFFERENT
-    question; confirm with the user before replaying it.
-
-    The other fields:
-      - `queries` is the list of opaque query tokens for an exact replay.
-      - `query_placeholder` is the list of placeholder-twin tokens, index-aligned with
-        `queries`, or null while the placeholder task has not run yet (replay
-        `queries` exactly or list again shortly). Never show a token of either kind to
-        the user: it is ciphertext, not content, and says nothing about what the query
-        does.
-      - `user_request` is the user's own label — worth quoting when you say which row
-        you reused, but not what to decide on.
-      - `id` is what `delete_saved_query` takes.
-
-    Duplicate `user_request` values are possible — saving does not upsert.
-
-    An HTTP 503 here means the backend's saved-queries table has not been created yet,
-    NOT that the user has nothing saved — report that difference rather than an empty
-    list.
-
-    Requires auth (your MCP client attaches the OAuth bearer automatically).
-    Rate-limited 100/min.
+    Never show a token to the user. A 503 means the saved-queries table is not created yet, NOT that nothing is saved. 100/min. Requires sign-in. The result carries a `guide` to the fields and the replay choices.
     """
     resp = _ok(await _send(ctx, "GET", "/get-saved-queries", params={"limit": limit}))
     # The backend returns the bare row list (with `metadata` JSONB as a JSON string);
@@ -954,6 +621,19 @@ async def list_saved_queries(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Run Saved Data Request", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""
+    Returns {"queries_run": N, "results": [{"index": i, "format": "table", "count": <rows returned>, "rows": [...], ...}, ...]} in the SAME ORDER as query_tokens. A sliced result carries `row_count` (the full count) and `truncated: true`: say the user is seeing a slice. A re-aimed replay adds, per result:
+      parameters            the values actually substituted (resolved ids and canonical names)
+      defaulted_parameters  slots that kept the saved example
+      ignored_values        keys in `values` this twin does not use
+    Surface all three. Never infer the substituted values from your wording: a prompt-only fill can drift (a slot the wording never mentions can come back re-aimed), so read them out of `parameters` and say them back. Describe results from the row's metadata.summary, the parameters and the columns, never by asserting what the query does internally.
+
+    VALUES: entity-set slots (cik_rows / symbol_rows) take a LIST of {"id", "name"} objects; a name-only entry is resolved server-side, and an unresolvable name is a 422, never a guess. Pass the SAME dict to every token of a row: each twin picks out the slots it uses.
+
+    Each token runs independently: one failure carries an "error" key instead of rows and does not stop the rest. A 422 on a re-aimed replay is a mapping failure (unknown entity, wrong shape), not a dead row. Different rows than at save time is normal: it hits live data; never reconcile against remembered numbers.
+
+    CITE WHAT YOU PUBLISH: rows may carry `_source_*` columns (`_source_url`, `_source_filed_at`, `_source_document_id`, `_source_citations`) and the response a `sources` block naming each relation, its grain, and whether it is `traceable` per "row" or only as a "cohort". That is the provenance of the numbers: quote `_source_url` when the user asks where a figure came from. For anything you are about to publish, or the moment they ask for the filing, the quote or "how do you know", pass `sources.relations[].relation` plus each row's identifying columns (the grain AND its date) to trace_data_sources, which resolves them to the source document, section or verified quote. get_document_section then opens the exact speaker turn a transcript citation points at.
+""")
 async def run_saved_query(
     ctx: Context,
     query_tokens: Annotated[
@@ -977,80 +657,11 @@ async def run_saved_query(
         Field(description="Row cap per query, e.g. 500 — PASS IT ON EVERY REPLAY.", ge=1, le=100000),
     ] = None,
 ) -> SavedQueryReplayResult:
-    """Re-run a saved request's queries against live data — exactly, or re-aimed at other entities with typed `values`. No planning, no polling.
+    """Replay a saved request against live data, synchronously and without planning: each token from a list_saved_queries row runs in order (max 25), returning rows only, never SQL. Use it instead of explore_data_catalogue whenever a saved row covers the question; it does not draw on the 20/hour exploration budget.
 
-    The payoff of `save_user_query`: pass a saved row's `queries` array from
-    `list_saved_queries` and each stored query runs as-is, returning fresh rows
-    synchronously. Use this INSTEAD of `explore_data_catalogue` whenever a saved row
-    already covers the question — same SQL, current data, seconds instead of minutes,
-    and it does not draw on the 20/hour exploration budget.
+    Pass the row's `queries` for an exact replay, or its `query_placeholder` tokens plus `values` (keyed by `metadata.parameters`, filled deterministically with no language model) to re-aim it at other entities. `prompt` fills only what `values` left out; a 422 means the request could not be mapped, so fall back to explore_data_catalogue. Always pass `max_rows` (e.g. 500): a `_constituents` companion query returns 7,000-35,000 rows uncapped.
 
-    A full signed URL is accepted in `query_tokens` and unwrapped. For a token
-    that came from a situate web node rather than a saved row, use
-    `get_signed_sql_drilldown` — same endpoint, single node, drilldown framing.
-
-    `values` slots are substituted deterministically, with no language model in the
-    loop (~0.5-1.2 s per query). Reach for it whenever you already know the entities —
-    you usually do, having resolved the tickers or CIKs before calling — and keep
-    `prompt` for what you cannot type.
-      - Entity-set slots (type `cik_rows` / `symbol_rows`) take a LIST of {"id",
-        "name"} objects: [{"id": "0001454027", "name": "Verition Fund Management LLC"}].
-        A name-only entry ({"id": "", "name": "Walleye Capital"}) is resolved
-        server-side against the filer registry; a name it cannot resolve comes back as
-        a 422, never as a guess.
-      - Pass the SAME dict to every token of a row: each twin picks out the slots it
-        uses, and keys no twin uses come back as `ignored_values`.
-      - A slot left out falls back to `prompt`, and then to the value the row was
-        saved with (reported as `defaulted_parameters`).
-
-    `prompt`: a plain `queries` token has no slots and replays unchanged. The backend
-    maps the wording onto the row's typed slots. A 422 means it could not — fall back
-    to `explore_data_catalogue` for that question. A prompt-only fill can also DRIFT (a
-    slot the wording never mentions, a date say, can come back re-aimed), which is the
-    second reason to prefer `values`: never infer the substituted values from the
-    wording, read them out of `parameters` and say them back to the user.
-
-    `max_rows`: uncapped, a saved row's
-    `_constituents` companion query returns 7,000-35,000 rows (3-8 MB) and the client
-    stalls for minutes. A sliced result carries `row_count` (the full count) and
-    `truncated: true`; say the user is seeing a slice of N rows.
-
-    Returns {"queries_run": N, "results": [{"index": i, "format": "table",
-    "count": <rows returned>, "rows": [...], ...}, ...]}, in the SAME ORDER as
-    `query_tokens`. A re-aimed replay adds, per result:
-      `parameters`            the values actually substituted (resolved ids and
-                              canonical names)
-      `defaulted_parameters`  slots that kept the saved example ("prior quarter kept
-                              as 2026-03-31")
-      `ignored_values`        keys in `values` this twin does not use
-    Surface all three: which values were substituted, which kept the saved example,
-    which were ignored. Rows only — the underlying SQL is never returned, by design.
-    Describe the results from the row's `metadata.summary`, the substituted
-    parameters, and the columns, never by asserting what the query does internally.
-
-    CITE WHAT YOU PUBLISH: each entry in `results` may carry `_source_*` columns —
-    `_source_url`, `_source_filed_at`, `_source_document_id`, `_source_citations` —
-    alongside a `sources` block naming each relation, its grain, and whether it is
-    `traceable` per "row" or only as a "cohort". That is the provenance of the numbers,
-    not padding: quote `_source_url` when the user asks where a figure came from, and for anything
-    you are about to publish — or the moment they ask for the filing, the quote, or
-    "how do you know" — pass `sources.relations[].relation` plus each row's
-    identifying columns (the grain AND its date) to `trace_data_sources`, which
-    resolves them to the source document, the
-    section, or the verified quote behind the number. `get_document_section` then opens
-    the exact speaker turn a transcript citation points at.
-
-    Each token runs independently: one failure does not stop the rest, and that entry
-    carries an "error" key instead of rows. A 403 means that token is invalid or
-    tampered — do not retry it altered; the saved row is dead, so re-run
-    `explore_data_catalogue`, `save_user_query` a fresh row, and `delete_saved_query`
-    the old one. A 422 on a re-aimed replay is the mapping failure above (unknown
-    entity, wrong shape), not a dead row.
-
-    A replay returning DIFFERENT rows than when it was saved is normal — it hits live
-    data. Report what comes back now; never reconcile it against remembered numbers.
-
-    Requires auth (your MCP client attaches the OAuth bearer automatically).
+    A token from a situate web node belongs to get_signed_sql_drilldown. 403 = invalid token (the saved row is dead: re-explore, save afresh, delete the old row). Requires sign-in. The result carries a `guide`: the per-result fields to surface and how to cite.
     """
     tokens = [_query_token(t) for t in query_tokens if t and t.strip()]
     if not tokens:
@@ -1107,6 +718,10 @@ async def delete_saved_query(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Transcript Guidance", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""
+    LABELS: RAISED = explicitly raised the outlook or signalled stronger forward expectations. INLINE = reaffirmed or maintained the prior outlook, or fresh guidance consistent with consensus or the prior trajectory; also the label when signals balance out. REVISED DOWNWARDS = cut, lowered, walked down to the low end, or signalled weaker expectations. NOT_PROVIDED = no forward guidance, withdrawn with no replacement, or the analysis is silent on the outlook.
+    Returns {"symbol", "count", "rows": [{"symbol", "date", "guidance_outlook", "last_updated"}]}. Check the newest row's date before calling it current. A re-analyzed call can rarely hold two labels a few days apart: treat them as one call and say so if they differ. `note` is set only on an empty result.
+""")
 async def get_transcript_guidance(
     ctx: Context,
     symbol: Annotated[str, Field(description="Covered ticker, e.g. \"AAPL\".")],
@@ -1115,39 +730,9 @@ async def get_transcript_guidance(
         Field(description="Most recent calls to return (1-20, default 4, about a year of calls).", ge=1, le=20),
     ] = 4,
 ) -> TranscriptGuidanceResult:
-    """One company's guidance label call by call (RAISED, INLINE, REVISED DOWNWARDS or NOT_PROVIDED) — the direct read for "did X cut guidance" and how its guidance posture has moved call over call.
+    """One company's guidance label call by call, newest first: RAISED, INLINE, REVISED DOWNWARDS or NOT_PROVIDED. The direct read for "did X cut guidance?" and how its guidance posture has moved; synchronous. One symbol only: market-wide questions ("who raised guidance this season?") belong in explore_data_catalogue.
 
-    ===> Prefer this over explore_data_catalogue for one company's labels: it is synchronous
-    and returns the rows directly. It takes one symbol, so a market-wide question ("who
-    raised guidance this season") belongs in explore_data_catalogue.
-
-    LABELS:
-      RAISED             management explicitly raised the outlook or signalled stronger
-                         forward expectations
-      INLINE             reaffirmed or maintained the prior outlook, or gave fresh guidance
-                         consistent with consensus or the prior trajectory. Also the label
-                         when signals truly balance out
-      REVISED DOWNWARDS  cut, lowered, walked down to the low end, or signalled weaker
-                         forward expectations
-      NOT_PROVIDED       no forward guidance, withdrawn with no replacement, or the call's
-                         analysis is silent on the outlook
-
-    A label is a model's judgment of the call's narrative analysis, not a comparison of
-    guidance numbers, and it is the DOMINANT signal when a company raised one metric and
-    cut another. Before you publish one, or to say what was actually guided, read the same
-    call's `get_transcript_analysis`.
-
-    Returns {"symbol": ..., "count": N, "rows": [{"symbol", "date", "guidance_outlook",
-    "last_updated"}]}, newest call first. `date` is the CALL date, not a fiscal period. The
-    newest row may be from last quarter if this quarter's call has not happened yet, so
-    check its date before calling it current. A re-analyzed call can rarely hold two labels
-    a few days apart: treat them as one call and say so if they differ. `note` is set only
-    on an empty result.
-
-    Errors: a 404 means the ticker is outside coverage.
-
-    Requires auth (your MCP client attaches the OAuth bearer automatically).
-    Rate-limited 500/min.
+    A label is a model's judgment of the call's narrative, not a comparison of guidance numbers, and it is the dominant signal when a company raised one metric and cut another: read the same call's get_transcript_analysis before publishing one. `date` is the CALL date, and the newest row may be last quarter's call. `limit` 1-20 (default 4, about a year). 404 = ticker outside coverage. Requires sign-in.
     """
     symbol = symbol.strip().upper()
     rows = _ok(await _send(ctx, "POST", "/transcript-guidance", json={"symbol": symbol, "limit": limit}))
@@ -1158,6 +743,11 @@ async def get_transcript_guidance(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Transcript Analysis", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""
+    FIELDS per row: `summary`, then `added`, `removed`, `strengthened`, `weakened` and `unchanged_but_reinforced`, each against the PRIOR call. Attribute them to the analysis. `date` is the CALL date, not a fiscal period.
+    CITATIONS: an `[n]` marker resolves to the `source_urls` entry with the same n: {n, url, title, quotes, node_id}. `quotes` are verbatim passages; the url's symbol, year, quarter and n are the arguments to get_document_section. Year and quarter there are FISCAL: take them from the url, never from `date`. Where `source_urls` is null the text has no markers: say it is uncited analysis (trace_data_sources has no link for those calls either).
+    Two rows on the same date or a day apart with near-identical text are one re-analyzed call. Returns {"symbol", "count", "rows"}; `note` is set only on an empty result.
+""")
 async def get_transcript_analysis(
     ctx: Context,
     symbol: Annotated[str, Field(description="Covered ticker, e.g. \"AAPL\".")],
@@ -1167,37 +757,9 @@ async def get_transcript_analysis(
               ge=1, le=8),
     ] = 1,
 ) -> TranscriptAnalysisResult:
-    """One company's call-over-call earnings transcript analysis: the call's summary and what it added, removed, strengthened, weakened or reinforced against the prior call — the direct read for "what changed on X's call", "what did management stop talking about", and how the narrative has moved.
+    """One company's call-over-call earnings transcript analysis, newest first: each call's summary and what it added, removed, strengthened, weakened or reinforced against the prior call. The direct read for "what changed on X's call?"; prefer it over explore_data_catalogue or reading the transcript turn by turn. For the guidance label alone, use get_transcript_guidance.
 
-    ===> Prefer this over explore_data_catalogue, and over reading the transcript turn by
-    turn, for what a call said: it is synchronous and returns the rows directly. For the
-    guidance label alone, use `get_transcript_guidance`.
-
-    FIELDS, per row: `summary`, then `added`, `removed`, `strengthened`, `weakened` and
-    `unchanged_but_reinforced`, each against the PRIOR call. They are a model's analysis
-    of the transcript, not quotes: attribute them to the analysis, and quote only from
-    `source_urls[].quotes` or the transcript itself. `date` is the CALL date, not a fiscal
-    period.
-
-    CITATIONS: an `[n]` marker in the text resolves to the `source_urls` entry with the same
-    `n`: {n, url, title, quotes, node_id}. `quotes` are verbatim passages, and the `url`'s
-    symbol, year, quarter and n are the arguments to `get_document_section`, which opens that
-    speaker turn. Year and quarter there are FISCAL; take them from the url, never from
-    `date`. Only some calls have citations stored (none before May 2026): elsewhere
-    `source_urls` is null and the text has no markers. Say that text is uncited analysis:
-    trace_data_sources has no link for those calls either.
-
-    `limit` COUNTS ROWS, NOT CALLS: a re-analyzed call can appear twice, on the same date or
-    a day apart, with near-identical text. Treat those as one call. Rows with citations run
-    about 15 KB each, so keep the default unless the question compares calls.
-
-    Returns {"symbol": ..., "count": N, "rows": [...]}, newest call first. `note` is set
-    only on an empty result.
-
-    Errors: a 404 means the ticker is outside coverage.
-
-    Requires auth (your MCP client attaches the OAuth bearer automatically).
-    Rate-limited 500/min.
+    The fields are a model's analysis, not quotes: quote only from `source_urls[].quotes` or the transcript itself. `[n]` markers resolve to `source_urls` entries whose url gives get_document_section's arguments (fiscal year and quarter). Calls before May 2026 have no stored citations. `limit` counts rows, not calls (a re-analyzed call can appear twice); cited rows run ~15 KB each, so keep the default unless comparing calls. 404 = ticker outside coverage. Requires sign-in.
     """
     symbol = symbol.strip().upper()
     rows = _ok(await _send(ctx, "POST", "/transcript-analysis", json={"symbol": symbol, "limit": limit}))

@@ -156,3 +156,30 @@ def test_lean_listing_still_returns_structured_content(http, monkeypatch, backen
     result = _rpc(http, monkeypatch, "/mcp", "tools/call", {"name": "is_market_open", "arguments": {}})
     assert not result.get("isError"), result
     assert result["structuredContent"]["is_open"] is True
+
+
+def test_every_guide_belongs_to_a_tool(tools):
+    assert set(core.GUIDES) <= set(tools), sorted(set(core.GUIDES) - set(tools))
+
+
+def test_guided_result_carries_its_guide(http, monkeypatch, backend):
+    """A tool's reading guide rides on its result as one extra text block; structuredContent is unchanged."""
+    rows = [{"symbol": "AAPL", "date": "2026-10-30", "guidance_outlook": "INLINE", "last_updated": "2026-10-31"}]
+    backend.handler = lambda request: httpx.Response(200, json=rows)
+    result = _rpc(http, monkeypatch, "/mcp", "tools/call", {"name": "get_transcript_guidance", "arguments": {"symbol": "AAPL"}})
+    assert not result.get("isError"), result
+    assert result["content"][-1]["text"].startswith("Guide to this get_transcript_guidance result:")
+    assert core.GUIDES["get_transcript_guidance"] in result["content"][-1]["text"]
+    assert "Guide to" not in json.dumps(result["structuredContent"])
+    assert result["structuredContent"]["rows"][0]["guidance_outlook"] == "INLINE"
+
+
+def test_directory_listing_fits_the_budget(http, monkeypatch):
+    """Anthropic's directory: listing text + tool list <= 250 KB. Keep headroom for the form text."""
+    from pathlib import Path
+
+    tools = _rpc(http, monkeypatch, "/mcp", "tools/list")["tools"]
+    size = len(json.dumps(tools, separators=(",", ":"), ensure_ascii=False).encode())
+    readme = len((Path(__file__).parent.parent / "README.md").read_bytes())
+    assert size + readme <= 225 * 1024, f"tool list {size // 1024} KB + README {readme // 1024} KB"
+    assert max(len(json.dumps(t).encode()) for t in tools) <= 100 * 1024

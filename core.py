@@ -10,6 +10,7 @@ output-schema validation.
 
 import contextvars
 import functools
+import inspect
 import json
 import os
 from pathlib import Path
@@ -126,6 +127,37 @@ def _strip_titles(schema: Any) -> Any:
     return out
 
 
+# Reading guides. A tool's description says what it does and when to call it; how to
+# read its result and which call comes next rides on the result itself, as one extra
+# text block, so the guidance reaches the model when it is needed and costs nothing in
+# the tool list (Anthropic directory review, 2026-12: 250 KB listing cap).
+GUIDES: dict[str, str] = {}
+
+
+def guide(text: str):
+    """Register `text` as the reading guide appended to every successful result of the tool.
+
+    Put it directly above the `async def`, under `@mcp.tool(...)`.
+    """
+    def register(fn):
+        GUIDES[fn.__name__] = inspect.cleandoc(text)
+        return fn
+
+    return register
+
+
+def _with_guide(name: str, result: Any) -> Any:
+    text = GUIDES.get(name)
+    if not text:
+        return result
+    block = TextContent(type="text", text=f"Guide to this {name} result:\n{text}")
+    if isinstance(result, tuple) and len(result) == 2:  # (content, structuredContent)
+        return [*result[0], block], result[1]
+    if isinstance(result, list):
+        return [*result, block]
+    return result
+
+
 class FlexreportMCP(FastMCP):
     """FastMCP that serves the ChatGPT plugin's reduced tool set and instructions when asked to."""
 
@@ -162,7 +194,11 @@ class FlexreportMCP(FastMCP):
             tools = [t for t in tools if t.name not in CHATGPT_HIDDEN_TOOLS]
         if self._query_param("schemas") != "full":
             tools = [
-                t.model_copy(update={"outputSchema": None, "inputSchema": _strip_titles(t.inputSchema)})
+                t.model_copy(update={
+                    "outputSchema": None,
+                    "inputSchema": _strip_titles(t.inputSchema),
+                    "description": inspect.cleandoc(t.description or ""),
+                })
                 for t in tools
             ]
         return tools
@@ -170,7 +206,7 @@ class FlexreportMCP(FastMCP):
     async def call_tool(self, name: str, arguments: dict[str, Any]):
         if name in CHATGPT_HIDDEN_TOOLS and self._is_chatgpt():
             raise ToolError(f"Unknown tool: {name}")
-        return await super().call_tool(name, arguments)
+        return _with_guide(name, await super().call_tool(name, arguments))
 
 
 mcp = FlexreportMCP(
