@@ -12,6 +12,7 @@ from pydantic import Field
 
 from core import mcp, _send
 from schemas.sector_performance import (
+    EarningsCallThemesResult,
     SectorBetaResult,
     SectorEstimateGrowthResult,
     SectorPricePerformanceResult,
@@ -339,6 +340,61 @@ async def get_sector_rating_actions(
     )
     note = _empty_note("sector rating actions", body) if not rows else None
     return SectorRatingActionsResult(filters=body, count=len(rows), rows=rows, note=note)
+
+
+@mcp.tool(annotations=ToolAnnotations(title="Get Earnings Call Themes", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+async def get_earnings_call_themes(
+    ctx: Context,
+    sector: Annotated[
+        Optional[Sector],
+        Field(description="Omit for every sector."),
+    ] = None,
+    marketcap_type: Annotated[
+        Optional[MarketCapType],
+        Field(description="Omit for the whole sector. A market-cap group with too few calls in a quarter has no rows."),
+    ] = None,
+    limit: Annotated[
+        int,
+        Field(description="Rows per kind (top of mind, emerging, fading) per sector, largest first.", ge=1, le=10),
+    ] = 3,
+) -> EarningsCallThemesResult:
+    """The latest quarterly read of earnings-call transcripts by sector and market cap. Use it for "what are companies talking about?", "what themes are emerging in Industrials?" and "how do small caps' concerns differ from large caps'?".
+
+    For each sector, rows come in three kinds: 'top of mind' (the themes raised on the most
+    calls), then 'emerging' and 'fading' (the themes whose share of calls rose or fell
+    most). Shares are the share of the group's calls that raised the theme, period_before
+    (the two quarters before) vs period_after (the latest quarter). marketcap_type 'all'
+    means the whole sector. Unset filters are left out of the request; `limit` is always
+    sent.
+
+    Returns {"filters", "count", "rows", "note"}. A row is {sector, run_date,
+    marketcap_type, kind, topic_name, period_before, period_after, metric, share_prior,
+    share_recent, share_change, headline, finding, before_summary, after_summary, quote,
+    sources}; any field may be null.
+    - Each row has a headline, a finding, before/after summaries, a verbatim quote and the
+      source calls (sources, as "<symbol> <call date>").
+    - run_date says when the read was computed (quarterly).
+
+    FLOW: the bottom-up, corporate counterpart to get_fed_speech_signals.
+
+    An empty result is a valid answer, not an error: `note` is set only then. A 422 means a
+    filter failed validation. A 401 means the sign-in expired (your MCP client re-runs
+    OAuth). A 429 means the rate limit or the plan quota was hit. Requires auth (your MCP
+    client attaches the OAuth bearer automatically); counts toward plan quota.
+    """
+    params: dict[str, Any] = {}
+    if sector:
+        params["sector"] = sector
+    if marketcap_type:
+        params["marketcap_type"] = marketcap_type
+    params["limit"] = limit
+    rows = _sector_rows(
+        await _send(ctx, "GET", "/earnings-call-themes", params=params),
+        "/earnings-call-themes",
+        "check sector and marketcap_type (exact enum values) and limit (1-10).",
+    )
+    note = _empty_note("earnings-call themes", params) if not rows else None
+    return EarningsCallThemesResult(filters=params, count=len(rows), rows=rows, note=note)
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Sector Estimate Growth", readOnlyHint=True, destructiveHint=False, openWorldHint=False))

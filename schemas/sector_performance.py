@@ -145,6 +145,40 @@ class SectorRatingActionsResult(BaseModel):
     note: Optional[str] = Field(None, description="Set only when no rows came back: an empty result is a valid answer.")
 
 
+_THEME_SHARE = "Share of the group's calls that raised the theme in {p}, as returned by the backend."
+
+
+class EarningsCallThemeRow(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    sector: Optional[str] = None
+    run_date: Optional[str] = Field(None, description="When the read was computed (quarterly).")
+    marketcap_type: Optional[str] = Field(None, description="The market-cap group; 'all' means the whole sector.")
+    kind: Optional[str] = Field(None, description="Row kind: top of mind (raised on the most calls), emerging or fading.")
+    topic_name: Optional[str] = Field(None, description="The theme.")
+    period_before: Optional[str] = Field(None, description="The two quarters before the latest one.")
+    period_after: Optional[str] = Field(None, description="The latest quarter.")
+    metric: Optional[str] = Field(None, description="What the shares measure.")
+    share_prior: Optional[float] = Field(None, description=_THEME_SHARE.format(p="period_before"))
+    share_recent: Optional[float] = Field(None, description=_THEME_SHARE.format(p="period_after"))
+    share_change: Optional[float] = Field(None, description="share_recent - share_prior.")
+    headline: Optional[str] = None
+    finding: Optional[str] = None
+    before_summary: Optional[str] = Field(None, description="How the theme came up in period_before.")
+    after_summary: Optional[str] = Field(None, description="How the theme came up in period_after.")
+    quote: Optional[str] = Field(None, description="A verbatim quote from a call.")
+    sources: Optional[list[str]] = Field(None, description="The calls quoted, as \"<symbol> <call date>\".")
+
+
+class EarningsCallThemesResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    filters: dict[str, Any] = Field(description="The query parameters sent to the backend (unset filters omitted).")
+    count: int = Field(description="Rows returned: up to `limit` per kind per sector.")
+    rows: list[EarningsCallThemeRow]
+    note: Optional[str] = Field(None, description="Set only when no rows came back: an empty result is a valid answer.")
+
+
 _NTM_EPS = ("{q} of company growth in next-four-quarter consensus EPS vs the four just ended, in PERCENT (12.5 = 12.5%); "
             "over companies with a positive base only. Can be null.")
 
