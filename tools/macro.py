@@ -11,6 +11,7 @@ from pydantic import Field
 
 from core import mcp, _send
 from schemas.macro import (
+    FedSpeechSignalsResult,
     FredLookupResult,
     FredSeriesDataResult,
     MacroSignalsResult,
@@ -193,6 +194,43 @@ async def fred_lookup(
     )
     note = _empty_note("FRED series", params) if not rows else None
     return FredLookupResult(filters=params, count=len(rows), rows=rows, note=note)
+
+
+@mcp.tool(annotations=ToolAnnotations(title="Get Fed Speech Signals", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+async def get_fed_speech_signals(
+    ctx: Context,
+    limit: Annotated[
+        int,
+        Field(description="Themes per group (emerging, fading), largest change first. The stance row is always one.",
+              ge=1, le=10),
+    ] = 2,
+) -> FedSpeechSignalsResult:
+    """The latest quarterly read of Fed speeches and testimony: is the Fed turning hawkish or dovish, and which themes are officials talking about more or less. It is the narrative counterpart to get_macro_signals' data.
+
+    Returns {"filters", "count", "rows", "note"}. A row is {run_date, kind, topic_name,
+    period_before, period_after, metric, share_recent, stance_change, headline, finding,
+    before_summary, after_summary, quote, sources}.
+    - The first row is the hawkish/dovish stance shift across all monetary-policy and
+      inflation themes (kind 'stance shift'): the mean stance on a -2 (dovish) to +2
+      (hawkish) scale, period_before vs period_after, described in metric.
+    - Then come the themes gaining share (kind starts 'emerging'), then those losing share
+      (kind starts 'fading'), up to limit each, largest change first.
+    - Each row has a headline, a finding, before/after summaries, a verbatim quote and the
+      source speech URLs (sources). run_date says when it was computed (quarterly): quote it.
+
+    An empty result is a valid answer, not an error: `note` is set only then. A 401 means
+    the sign-in expired (your MCP client re-runs OAuth). A 429 means the rate limit or the
+    plan quota was hit. Requires auth (your MCP client attaches the OAuth bearer
+    automatically); counts toward plan quota.
+    """
+    params: dict[str, Any] = {"limit": limit}
+    rows = _macro_rows(
+        await _send(ctx, "GET", "/fed-speech-signals", params=params),
+        "/fed-speech-signals",
+        "check limit (1-10).",
+    )
+    note = _empty_note("Fed speech signals", params) if not rows else None
+    return FedSpeechSignalsResult(filters=params, count=len(rows), rows=rows, note=note)
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get FRED Series Data", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
