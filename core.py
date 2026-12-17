@@ -57,6 +57,8 @@ _auth_settings = AuthSettings(
 # for it: OpenAI's plugin rules forbid subscription checkout / billing links
 # (upgrade_plan, manage_billing) and tools that run operations not exposed as
 # their own tools (schedule_task; its list/delete pair is useless without it).
+# The portfolio optimizers are left out too: OpenAI's review (2026-12, v1.0.1) read
+# weights fitted to the user's risk tolerance as personalized investment advice.
 # Every other request, including /mcp with no marker, sees every tool.
 CHATGPT_HIDDEN_TOOLS = frozenset({
     "upgrade_plan",
@@ -64,6 +66,8 @@ CHATGPT_HIDDEN_TOOLS = frozenset({
     "schedule_task",
     "list_scheduled_tasks",
     "delete_scheduled_task",
+    "optimize_portfolio_default",
+    "optimize_portfolio",
 })
 
 
