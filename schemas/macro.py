@@ -113,6 +113,44 @@ class FredLookupResult(BaseModel):
     note: Optional[str] = Field(None, description=_NOTE)
 
 
+class FedSpeechSignalRow(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    run_date: Optional[str] = Field(None, description="When the read was computed (quarterly): quote it.")
+    kind: Optional[str] = Field(
+        None,
+        description="Row type, from the data: 'stance shift' for the first row; then kinds starting 'emerging' "
+                    "(themes gaining share) or 'fading' (themes losing share).",
+    )
+    topic_name: Optional[str] = Field(None, description="The theme, as the data names it.")
+    period_before: Optional[str] = Field(None, description="The earlier period compared.")
+    period_after: Optional[str] = Field(None, description="The later period compared.")
+    metric: Optional[str] = Field(
+        None,
+        description="What was measured. On the stance row: mean stance on a -2 (dovish) to +2 (hawkish) scale, "
+                    "period_before vs period_after.",
+    )
+    share_recent: Optional[float] = Field(None, description="The theme's recent share of Fed speech.")
+    stance_change: Optional[float] = Field(
+        None, description="Change in mean stance on the -2 (dovish) to +2 (hawkish) scale; positive = more hawkish."
+    )
+    headline: Optional[str] = None
+    finding: Optional[str] = None
+    before_summary: Optional[str] = Field(None, description="What officials said in period_before.")
+    after_summary: Optional[str] = Field(None, description="What officials said in period_after.")
+    quote: Optional[str] = Field(None, description="A verbatim quote from a source speech.")
+    sources: Optional[list[str]] = Field(None, description="URLs of the source speeches and testimony.")
+
+
+class FedSpeechSignalsResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    filters: dict[str, Any] = Field(description="The query parameters sent to the backend.")
+    count: int
+    rows: list[FedSpeechSignalRow]
+    note: Optional[str] = Field(None, description=_NOTE)
+
+
 class FredSeriesMetadata(BaseModel):
     model_config = ConfigDict(extra="allow")
 
