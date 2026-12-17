@@ -182,7 +182,7 @@ async def generate_report_for_stock(
     ))
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Generate Research Report", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
+@mcp.tool(annotations=ToolAnnotations(title="Generate Research Report", readOnlyHint=False, destructiveHint=False, openWorldHint=True))
 async def generate_research_report(
     ctx: Context,
     query: Annotated[

@@ -11,7 +11,10 @@ import pytest
 from mcp.shared.memory import create_connected_server_and_client_session
 from starlette.testclient import TestClient
 
-from core import mcp
+from mcp.server.auth.provider import AccessToken
+
+import core
+from core import CHATGPT_INSTRUCTIONS, INSTRUCTIONS, mcp
 
 INIT = {
     "jsonrpc": "2.0",
@@ -93,3 +96,16 @@ async def test_tool_input_validation(backend):
     assert result.isError
     assert backend.requests == []
     assert json.dumps(result.model_dump(mode="json"))  # serializable error result
+
+
+@pytest.mark.parametrize("query,expected", [("", INSTRUCTIONS), ("?client=chatgpt", CHATGPT_INSTRUCTIONS)])
+def test_initialize_serves_instructions_per_client(http, monkeypatch, query, expected):
+    """/mcp?client=chatgpt gets the ChatGPT plugin's instructions; every other request the shared ones."""
+
+    async def accept(token):
+        return AccessToken(token=token, client_id="test", scopes=[], expires_at=None)
+
+    monkeypatch.setattr(core._token_verifier, "verify_token", accept)
+    r = http.post(f"/mcp{query}", json=INIT, headers={**MCP_HEADERS, "authorization": "Bearer ok"})
+    assert r.status_code == 200, r.text
+    assert r.json()["result"]["instructions"] == expected

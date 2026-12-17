@@ -12,7 +12,7 @@ from core import mcp, _send, _ok
 from schemas.feature_requests import FeatureRequestAccepted
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Submit Feature Request", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
+@mcp.tool(annotations=ToolAnnotations(title="Submit Feature Request", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True))
 async def submit_feature_request(
     ctx: Context,
     request: Annotated[

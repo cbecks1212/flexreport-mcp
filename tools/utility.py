@@ -262,7 +262,7 @@ async def list_sub_industries(
 # custom `generate_report_for_stock` note is the exception.
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Onboard New Symbol", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
+@mcp.tool(annotations=ToolAnnotations(title="Onboard New Symbol", readOnlyHint=False, destructiveHint=False, openWorldHint=True))
 async def onboard_symbol(
     ctx: Context,
     symbol: Annotated[str, Field(description="The ticker to onboard, e.g. \"IMCR\".")],

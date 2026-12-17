@@ -8,11 +8,13 @@ model wraps its backend call in `_ok(...)` so errors raise instead of failing
 output-schema validation.
 """
 
+import contextvars
 import functools
 import json
 import os
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs
 
 import httpx
 import pydantic_core
@@ -39,6 +41,10 @@ from auth_verifier import (
 )
 
 INSTRUCTIONS = _TEXT["instructions"].replace("{auth_block}", _TEXT["auth_block_oauth"])
+# The ChatGPT plugin's own instructions: plain routing that names only the tools it sees
+# (OpenAI's 2026-12 scan flagged the shared text, which names hidden tools and pushes
+# situate on every question).
+CHATGPT_INSTRUCTIONS = _TEXT["instructions_chatgpt"]
 
 _token_verifier = FlexReportTokenVerifier()
 _auth_settings = AuthSettings(
@@ -71,8 +77,48 @@ CHATGPT_HIDDEN_TOOLS = frozenset({
 })
 
 
+# The `client` query parameter of the HTTP request being served. The initialize reply is
+# built in a task the SDK starts from inside the request, which inherits this context;
+# the lowlevel server's request_context is not set yet at that point.
+_CLIENT: contextvars.ContextVar[str] = contextvars.ContextVar("flexreport_client", default="")
+
+
+class _ClientMarker:
+    """ASGI middleware: record the request's `?client=` value in `_CLIENT`."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
+        token = _CLIENT.set(query.get("client", [""])[0])
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _CLIENT.reset(token)
+
+
 class FlexreportMCP(FastMCP):
-    """FastMCP that serves the ChatGPT plugin's reduced tool set when asked to."""
+    """FastMCP that serves the ChatGPT plugin's reduced tool set and instructions when asked to."""
+
+    def __init__(self, *args: Any, **kwargs: Any):
+        super().__init__(*args, **kwargs)
+        base = self._mcp_server.create_initialization_options
+
+        def initialization_options(*a: Any, **kw: Any):
+            options = base(*a, **kw)
+            if _CLIENT.get() == "chatgpt":
+                options = options.model_copy(update={"instructions": CHATGPT_INSTRUCTIONS})
+            return options
+
+        self._mcp_server.create_initialization_options = initialization_options
+
+    def streamable_http_app(self):
+        app = super().streamable_http_app()
+        app.add_middleware(_ClientMarker)
+        return app
 
     def _is_chatgpt(self) -> bool:
         try:
