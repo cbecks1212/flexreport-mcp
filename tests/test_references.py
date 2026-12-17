@@ -38,8 +38,14 @@ def test_chatgpt_instructions_name_only_tools_chatgpt_sees(tools):
     named = set(SNAKE.findall(CHATGPT_INSTRUCTIONS)) - INSTRUCTION_WORDS_NOT_TOOLS
     assert not sorted(named - set(tools)), f"unknown tools: {sorted(named - set(tools))}"
     assert not sorted(named & CHATGPT_HIDDEN_TOOLS), f"hidden tools: {sorted(named & CHATGPT_HIDDEN_TOOLS)}"
-    workflows = set(GET_WORKFLOW.findall(CHATGPT_INSTRUCTIONS))
-    assert workflows <= set(WORKFLOWS) - {"earnings-tracker"}, "earnings-tracker needs schedule_task"
+    assert set(GET_WORKFLOW.findall(CHATGPT_INSTRUCTIONS)) <= set(WORKFLOWS)
+
+
+def test_chatgpt_workflows_name_no_hidden_tools():
+    """get_workflow is visible to ChatGPT, so no workflow may lead it to a hidden tool."""
+    for path in WORKFLOW_FILES:
+        named = set(SNAKE.findall(path.read_text())) & CHATGPT_HIDDEN_TOOLS
+        assert not named, f"{path.relative_to(ROOT)} names tools hidden from ChatGPT: {sorted(named)}"
 
 
 def test_instructions_name_situate(tools):
