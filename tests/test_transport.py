@@ -7,6 +7,8 @@ tools to anyone.
 
 import json
 
+import httpx
+
 import pytest
 from mcp.shared.memory import create_connected_server_and_client_session
 from starlette.testclient import TestClient
@@ -109,3 +111,82 @@ def test_initialize_serves_instructions_per_client(http, monkeypatch, query, exp
     r = http.post(f"/mcp{query}", json=INIT, headers={**MCP_HEADERS, "authorization": "Bearer ok"})
     assert r.status_code == 200, r.text
     assert r.json()["result"]["instructions"] == expected
+
+
+def _rpc(http, monkeypatch, path, method, params=None):
+    async def accept(token):
+        return AccessToken(token=token, client_id="test", scopes=[], expires_at=None)
+
+    monkeypatch.setattr(core._token_verifier, "verify_token", accept)
+    body = {"jsonrpc": "2.0", "id": 2, "method": method, "params": params or {}}
+    r = http.post(path, json=body, headers={**MCP_HEADERS, "authorization": "Bearer ok"})
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+def _has_title(schema) -> bool:
+    if isinstance(schema, list):
+        return any(_has_title(v) for v in schema)
+    if not isinstance(schema, dict):
+        return False
+    if isinstance(schema.get("title"), str):
+        return True
+    return any(
+        _has_title(v) if k not in ("properties", "$defs") else any(_has_title(s) for s in v.values())
+        for k, v in schema.items()
+    )
+
+
+def test_default_tool_list_is_lean(http, monkeypatch):
+    """The directory reads /mcp: no outputSchema, no pydantic titles (250 KB listing cap)."""
+    tools = _rpc(http, monkeypatch, "/mcp", "tools/list")["tools"]
+    assert tools and not [t["name"] for t in tools if t.get("outputSchema")]
+    assert not [t["name"] for t in tools if _has_title(t["inputSchema"])]
+
+
+def test_schemas_full_lists_output_schemas(http, monkeypatch, tools):
+    listed = {t["name"]: t for t in _rpc(http, monkeypatch, "/mcp?schemas=full", "tools/list")["tools"]}
+    assert listed.keys() == tools.keys()
+    assert all(listed[name].get("outputSchema") == t.outputSchema for name, t in tools.items() if t.outputSchema)
+
+
+def test_lean_listing_still_returns_structured_content(http, monkeypatch, backend):
+    backend.handler = lambda request: httpx.Response(200, json=True)
+    _rpc(http, monkeypatch, "/mcp", "tools/list")
+    result = _rpc(http, monkeypatch, "/mcp", "tools/call", {"name": "is_market_open", "arguments": {}})
+    assert not result.get("isError"), result
+    assert result["structuredContent"]["is_open"] is True
+
+
+def test_every_guide_belongs_to_a_tool(tools):
+    assert set(core.GUIDES) <= set(tools), sorted(set(core.GUIDES) - set(tools))
+
+
+def test_guided_result_carries_its_guide(http, monkeypatch, backend):
+    """A structured tool's reading guide rides inside structuredContent."""
+    rows = [{"symbol": "AAPL", "date": "2026-10-30", "guidance_outlook": "INLINE", "last_updated": "2026-10-31"}]
+    backend.handler = lambda request: httpx.Response(200, json=rows)
+    result = _rpc(http, monkeypatch, "/mcp", "tools/call", {"name": "get_transcript_guidance", "arguments": {"symbol": "AAPL"}})
+    assert not result.get("isError"), result
+    # Claude Code shows the model only structuredContent, so the guide must be inside it,
+    # and the text block mirrors it.
+    assert result["structuredContent"]["guide"] == core.GUIDES["get_transcript_guidance"]
+    assert result["structuredContent"]["rows"][0]["guidance_outlook"] == "INLINE"
+    assert json.loads(result["content"][0]["text"]) == result["structuredContent"]
+
+
+def test_unstructured_result_carries_its_guide_as_a_text_block(http, monkeypatch, backend):
+    backend.handler = lambda request: httpx.Response(200, json={"shape": "named_types", "order": ["eps_update"]})
+    result = _rpc(http, monkeypatch, "/mcp", "tools/call", {"name": "situate", "arguments": {"event_types": ["eps_update"]}})
+    assert result["content"][-1]["text"].startswith("Guide to this situate result:")
+
+
+def test_directory_listing_fits_the_budget(http, monkeypatch):
+    """Anthropic's directory: listing text + tool list <= 250 KB. Keep headroom for the form text."""
+    from pathlib import Path
+
+    tools = _rpc(http, monkeypatch, "/mcp", "tools/list")["tools"]
+    size = len(json.dumps(tools, separators=(",", ":"), ensure_ascii=False).encode())
+    readme = len((Path(__file__).parent.parent / "README.md").read_bytes())
+    assert size + readme <= 225 * 1024, f"tool list {size // 1024} KB + README {readme // 1024} KB"
+    assert max(len(json.dumps(t).encode()) for t in tools) <= 100 * 1024

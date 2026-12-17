@@ -15,7 +15,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from core import mcp, _send, _ok, _is_error, _request_capped, MAX_RESPONSE_BYTES, compact_output
+from core import guide, mcp, _send, _ok, _is_error, _request_capped, MAX_RESPONSE_BYTES, compact_output
 from schemas.data_feeds import (
     DatasetFormat,
     DeleteUserDataFeedResult,
@@ -69,6 +69,12 @@ def _limit_detail(resp: dict) -> str:
     structured_output=False,
 )
 @compact_output
+@guide("""
+    Returns {dataset, start_date, end_date, bulk_download, latest_file_version, shape, rows, row_count, truncated, published_at, notes}. `notes` lists what was left out (pages collapsed, symbols filtered, rows truncated): tell the user in one line. Quote `published_at` (UTC time the file version was published) as the data's as-of.
+    Catalogue entries are {dataset, description, returns, date_field, event_types}: `returns` is "rows" or "download_links", `date_field` is the column the dates filter on, `event_types` the valid filter values (null = unsupported).
+    Sizing: the week ahead for forward-looking predictions; the most recent completed date for "how did it do"; one business day for documents (nightly files land after the 22:00 ET build, so before then the latest complete day is the previous business day). Widen only when the user asks. A range with nothing published returns no rows, not an error.
+    Document feeds (rows with document_url + page_number) come back one row per document (page columns dropped, `pages_with_text` added); include_page_text=true returns the page rows with full `content`. `download_links` feeds return links valid 12 HOURS: hand each url to the user as a link, never store it or inline the file. Also counts once against the plan's daily request quota.
+""")
 async def download_dataset(
     ctx: Context,
     dataset: Annotated[
@@ -124,37 +130,9 @@ async def download_dataset(
                           "row_count and truncated: true.", ge=1, le=100000),
     ] = 500,
 ) -> DownloadDatasetResult:
-    """Read one of Flexreport's versioned daily data feeds by date — the feeds and what each holds come from list_options("data_feeds"). Use it over explore_data_catalogue when one of those feeds answers the ask for a date or date range. RATE-LIMITED TO 3 CALLS PER WEEK per user (all datasets together, failed calls included): make ONE call with the narrowest dates, never test-fire it, never re-call because a result was trimmed, and never poll it from a dashboard — fetch once and embed the rows.
+    """Read one of Flexreport's versioned daily data feeds by date; the feeds and what each holds come from list_options("data_feeds") (free). Use it over explore_data_catalogue when one of those feeds answers the ask for a date or range.
 
-    list_options("data_feeds") lists the feeds — free, no rate limit — each as
-    {dataset, description, returns, date_field, event_types}: `returns` is "rows" or
-    "download_links" (presigned URLs), `date_field` is the column the dates filter on,
-    and `event_types` the valid filter values (null = unsupported). This tool checks
-    `dataset` and `event_types` against that list before spending a download call. For
-    open-ended analysis ("why did X move") keep to explore_data_catalogue.
-
-    Sizing — always pass explicit ET dates, the narrowest that answer the request, and
-    widen only when the user asks ("this month", "since launch"): the week ahead for
-    forward-looking predictions; the most recent completed date for "how did it do"; one
-    business day for documents (nightly files land after the 22:00 ET build, so before
-    then the latest complete day is the previous business day). A range with nothing
-    published returns no rows, not an error.
-
-    Shaping, applied here to the one response:
-    - Every row carries `published_at`, the UTC time its file version was published —
-      quote the result's `published_at` as the data's as-of.
-    - Document feeds (rows with `document_url` + `page_number`) come back ONE ROW PER
-      DOCUMENT (page columns dropped, `pages_with_text` added); include_page_text=true
-      returns the page rows with their full `content`.
-    - `download_links` feeds return links valid 12 HOURS: hand each `url` to the user as
-      a link, never store it or inline the file.
-
-    Returns {dataset, start_date, end_date, bulk_download, latest_file_version, shape,
-    rows, row_count, truncated, published_at, notes}. `notes` lists what was left out
-    (pages collapsed, symbols filtered, rows truncated) — tell the user in one line.
-
-    Requires auth (your MCP client attaches the OAuth bearer automatically). Also counts
-    once against the plan's daily request quota.
+    RATE-LIMITED TO 3 CALLS PER WEEK per user, across all feeds, failed calls included: make ONE call with the narrowest explicit ET dates, never test-fire it, never re-call because a result was trimmed, and never poll it from a dashboard (fetch once and embed the rows). `start_date` is required. The tool checks `dataset` and `event_types` against the catalogue before spending a call, and narrows the one response itself: `symbols` / `document_urls` filters, one row per document unless `include_page_text`, and a `max_rows` cap (default 500). Requires sign-in. The result carries a `guide` on sizing and shape.
     """
     end_date = end_date or start_date
     if end_date < start_date:
@@ -257,6 +235,12 @@ async def download_dataset(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Draft Custom Dataset", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
+@guide("""
+    On SUCCESS `result` is {draft_id, validation_status: "OK" | "REJECTED", reason?, suggested_alternative?, user_request, candidates: [{name, description, columns, row_count, sample_rows, query_token, has_fixed_dates, suggested_date_mode}]}. REJECTED -> relay `reason` and `suggested_alternative`; don't retry blindly.
+    Show each candidate's description, columns, row_count and a few sample_rows and let the user pick. NEVER show `query_token` (an opaque sealed query whose only use is save_user_dataset), but keep the chosen candidate's for the save. Samples show datetime columns as dates only; the built file keeps full timestamps. Near-identical candidates: compare descriptions, not just samples. A column named `published_at` can't be saved (reserved): refine with feedback to rename it. Ask for "ONE candidate" when variants don't matter. Before saving, confirm the name, schedule and (if not the suggestion) date mode.
+    EVENT/NEWS FEED RECIPE: 1) situate(event_types=[...]) or situate(question=<the user's words>), then get_event_ontology(event_type=...) for where each persists (`persisted_in`); 2) agree the universe, window and what any loose term means; 3) ONE scoped explore_data_catalogue census of company_event_node for the universe and window (tickers, dates, a row limit in the wording); 4) draft naming each field's source, e.g. title from `earnings` figures, body from eight_k_timeseries_analysis.summary, link sec_link, guid company_event_node.node_id, pub_date occurred_at, ticker symbol_metadata.exchange || ':' || symbol.
+    RESEARCH LINKS: keep a bare `symbol` (or `ticker`) column; a company_symbol / EXCHANGE:TICKER column alone gets no research link. `research_url` is ONLY for the feed's readers: never call it, build one, or offer it as a way to download a report (the user gets reports through get_latest_report). New written analysis generated fresh each run is not a dataset.
+""")
 async def draft_custom_dataset(
     ctx: Context,
     request: Annotated[
@@ -285,39 +269,11 @@ async def draft_custom_dataset(
                           "feed item (title, link, description, pub_date, guid), newest first. Omit when unknown."),
     ] = None,
 ) -> DraftCustomDatasetDispatch:
-    """EVENT/NEWS FEEDS (filings, decks, earnings, news) — RESEARCH FIRST, then draft: 1) situate(event_types=[the feed's event types]) — or situate(question=<the user's words>) — then get_event_ontology(event_type=...) for each to learn where it persists (`persisted_in`); 2) agree definitions with the user before drafting — universe, window, and what any loose term means (e.g. the proxy for "the AI trade"); 3) ONE SCOPED explore_data_catalogue census of company_event_node for the universe and window (tickers, dates, a row limit in the wording); 4) draft a request naming the table and column for each field, e.g. title from `earnings` figures, body from eight_k_timeseries_analysis.summary, link sec_link, guid company_event_node.node_id, pub_date occurred_at, ticker symbol_metadata.exchange || ':' || symbol; 5) refine with previous_draft_id + feedback, asking for ONE candidate when variants don't matter. PLAIN DATA FEEDS ("daily close and 20-day volume for AAPL, MSFT") skip all this and draft directly.
+    """Step 1 of 2 for the user's OWN dataset: a table built from Flexreport data on a schedule and published as a file (parquet, csv, tsv, json, jsonl, xlsx, xml, rss or atom) behind a fixed link, drafted from a plain-English description. THE tool for any request worded as a "datafeed", "feed" or recurring file of their own; save_user_dataset schedules the chosen candidate. Flexreport's published feeds are download_dataset; a one-off look at the data is explore_data_catalogue. Stored summaries and analysis count as data, so a feed with summary columns is still a dataset.
 
-    RESEARCH REPORTS ARE IN EVERY FEED BY DEFAULT: the build adds a `research_url` column to every row with a `symbol` or `ticker` column — a fixed, signed, sign-in-free link that serves the research report PDF behind that item (rss/atom items show it as a "Research" link). Don't put report links or /get-cached-reports in the request or in a column; just keep a bare `symbol` (or `ticker`) column in the draft (a company_symbol / EXCHANGE:TICKER column alone gets no research link). That link is ONLY for the feed's readers (redistribution): never call it, build one, or offer it as a way to download a report — the user gets reports through get_latest_report, and Flexreport's daily files through download_dataset.
+    Event or news feeds: research first (situate and get_event_ontology for the event types, agree definitions with the user, one scoped explore_data_catalogue census), then draft a request naming the table and column for each field. Plain data feeds draft directly. Every row with a `symbol` or `ticker` column gets a `research_url` link at build: don't put report links in the request.
 
-    Drafts the user's OWN dataset — a table built from Flexreport data on a schedule and published as a file (parquet, csv, tsv, json, jsonl, xlsx, xml, or an rss/atom feed) behind a fixed link — from a plain-English description. Step 1 of 2: draft (and refine) here, then save_user_dataset schedules it. Use when the user wants a custom data feed or a recurring file of their own ("build me a daily file of...", "an RSS feed of...", "a JSON feed I can poll"); for Flexreport's published feeds use download_dataset, and for a one-off look at the data use explore_data_catalogue. This is THE tool for any request worded as a "datafeed" or "feed" — never substitute schedule_task, an emailed workflow or a one-off file. Every column comes from stored data, and that includes the summaries and analysis Flexreport already stores (deck, press-release and 8-K summaries, key figures, flags, recommendations, research views), so a feed with summary columns is still a dataset; only new written analysis generated fresh each run is a schedule_task workflow (a transform step).
-
-    Asynchronous: returns {draft_id, task_id, status: "PENDING"}. Poll task_id with
-    get_task_status until SUCCESS — a draft takes about 45 s-4 min (validation, planning, a
-    sample run, finalize). On SUCCESS `result` is:
-      {draft_id, validation_status: "OK" | "REJECTED", reason?, suggested_alternative?,
-       user_request,
-       candidates: [{name, description, columns, row_count, sample_rows, query_token,
-                     has_fixed_dates, suggested_date_mode}]}
-    REJECTED -> relay `reason` and `suggested_alternative`; don't retry blindly.
-
-    Show the user each candidate's description, columns, row_count and a few sample_rows
-    and let them pick one. NEVER show `query_token` — it is an opaque sealed query whose
-    only use is save_user_dataset — but keep the chosen candidate's for the save.
-    - Samples show datetime columns as dates only; the built file keeps the full
-      timestamp, so never tell the user a timestamp is missing from a sample.
-    - Candidates can be near-identical: compare their descriptions, not just the samples.
-
-    Pass `target_format` when the user has named one (always for rss/atom). A candidate
-    with a column named `published_at` can't be saved (that name is reserved for the
-    build time): refine it with feedback asking to rename the column.
-
-    To refine, call again with the SAME `request`, previous_draft_id=<draft_id> and
-    `feedback`; ask for "ONE candidate" when the variants don't matter. Each round is a
-    new draft with its own draft_id. Ask before saving: name,
-    schedule, and (if not the suggestion) date mode.
-
-    Rate-limited to 20 drafts per hour per user. Requires auth (your MCP client attaches
-    the OAuth bearer automatically).
+    Pass `target_format` when named (always for rss/atom). Refine with the same `request` + `previous_draft_id` + `feedback`. Asynchronous (~45 s-4 min): poll get_task_status. 20 drafts/hour. Requires sign-in. The result carries a `guide`.
     """
     if feedback and not previous_draft_id:
         raise ToolError("feedback refines an earlier draft: pass previous_draft_id with it.")
@@ -339,6 +295,14 @@ async def draft_custom_dataset(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Save User Dataset", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=True))
+@guide("""
+    Returns {dataset_id, dataset_name, saved_query_id, task_name ("ds:{email}:{name}"), cron, format, date_mode, schema: [{name, pg_type}], feed_fields, latest_url, placeholder_id_to_poll, build_task_id}.
+    `latest_url` is THE feed URL to give the user (RSS reader, syndication poller, Excel / Google Sheets web import). It returns 404 until the first build writes a file; with build_now that usually takes minutes. A dashboard reads the published file through get_user_dataset_file, never a replay of saved_query_id. `feed_fields` (rss/atom) shows which column fills each item field {title, link, description, pub_date, guid}: tell the user if one fell back (null). list_user_datasets(dataset_name=...) shows last_build_status.
+    Cron: any valid expression (hourly, every 30 minutes, ranges), but one expression can't give each hour a different minute: for 9:30 and 20:00 offer "0,30 9,20 * * *" or two datasets.
+    RSS items carry <company:symbol>EXCHANGE:TICKER</company:symbol> (from company_symbol / ticker_exchange, else symbol plus its exchange; BARC.L -> LSE:BARC), up to 10 <category> tags (from categories, category, event_type, document_type, doc_type, sector, industry), one item per guid, a "Research" link to research_url (atom: rel="related" too), and a "Source: Flexreport Finance" line; the channel title is "Flexreport Finance: <name>". `research_url` exists only for the feed's readers: never call it, build one, or offer it as a download route.
+    New items are reviewed before publishing, up to 40 per build (on a large first build the rest publish as queried and are reviewed on later builds; a failed review publishes the items as queried). The review can correct text from stored sources (a cut-off sentence, a missing fiscal period), add a one-line caveat, or hold an item out (junk, misattributed, off-topic, materially wrong). Links, GUIDs, tickers and dates are never changed, and no figure is published that isn't in the stored data. So a file can hold fewer rows than the query returns, and an item published unreviewed can later be corrected or withdrawn.
+    The build schedule appears in the scheduled-task list as `task_name`; removing that schedule stops the builds but keeps the files; delete_user_data_feed removes the dataset entirely.
+""")
 async def save_user_dataset(
     ctx: Context,
     draft_id: Annotated[str, Field(description="draft_id from draft_custom_dataset.")],
@@ -376,70 +340,11 @@ async def save_user_dataset(
         Field(description="Build the first file right away (default) instead of waiting for the cron."),
     ] = True,
 ) -> SaveUserDatasetResult:
-    """Save a drafted candidate as the user's scheduled dataset (step 2 of 2, after draft_custom_dataset): its query, the schema it produces, the file format, the date mode and a cron schedule. Each build publishes a new file only when the rows changed; list_user_datasets returns the files.
+    """Step 2 of 2: save a draft_custom_dataset candidate as the user's scheduled dataset: its query, schema, file format, date mode (`rolling` shifts fixed dates to each build date, `snapshot` re-runs as saved) and a 5-field ET cron. Each build publishes a new file only when the rows changed. Upserts by name.
 
-    New items are reviewed before publishing, up to 40 per build. On a large first build
-    the rest publish as queried and are reviewed on later builds; a review that fails
-    publishes the items as queried. The review can correct text from stored sources (a
-    cut-off sentence, a fiscal period missing from a title), add a one-line caveat, or hold
-    an item out of the file (junk, misattributed, off-topic, materially wrong). Links,
-    GUIDs, tickers and dates are never changed, and no figure is published that isn't in
-    the stored data. So a file can hold fewer rows than the query returns, and an item
-    already published unreviewed can later be corrected or withdrawn when its review runs.
+    PUBLISHES: returns `latest_url`, a fixed link to the newest file that needs no sign-in, and every row with a symbol or ticker gets `research_url`, a sign-in-free link to its research report. Anyone holding the feed can open those reports: tell the user when they plan to share it. Deleting the dataset kills every link.
 
-    RSS files (format="rss"; Atom is unchanged) carry what syndication partners (e.g.
-    Newstex) read:
-    - `<company:symbol>EXCHANGE:TICKER</company:symbol>` per item, from a `company_symbol`
-      / `ticker_exchange` column, else from `symbol` plus its listed exchange; non-US
-      venue suffixes are dropped (BARC.L -> LSE:BARC).
-    - Up to 10 `<category>` tags per item, from `categories`, `category`, `event_type`,
-      `document_type`, `doc_type`, `sector` and `industry`.
-    - One item per guid: a document listed under several tickers is one story carrying
-      every ticker.
-    - The channel carries the title "Flexreport Finance: <name>" and one `<copyright>`
-      line; each item's description ends with a "Source: Flexreport Finance" line.
-    - Each item's description carries a "Research: Flexreport Finance research report"
-      link to its `research_url` (atom: a rel="related" link as well).
-    - JSON source links are unwrapped to their URL.
-
-    Every format gets a `research_url` column when the query returns `symbol` or `ticker`:
-    a fixed, signed link (no sign-in) serving the research report PDF behind that item,
-    added at build after the review. It exists ONLY so the feed's readers (syndication
-    partners, the owner's subscribers) can open the research without a Flexreport account:
-    never call it, build one, or offer it as a download route (reports for the user come
-    from get_latest_report, Flexreport's daily files from download_dataset). The link is
-    the entitlement: anyone holding the feed can open the reports in it, and deleting the
-    dataset kills every link it published. When the user plans to share the feed, tell
-    them that anyone holding it can open the reports in it.
-
-    Confirm the name and schedule with the user before calling. Any valid cron is accepted
-    (hourly, every 30 minutes, ranges), but one expression can't give each hour a different
-    minute: for 9:30 and 20:00 offer "0,30 9,20 * * *" (also 9:00 and 20:30) or two
-    datasets. Limits: 5 datasets per user, and 10 schedules per user shared with
-    schedule_task workflows.
-
-    Errors: 404 = that query_token is not a candidate of the caller's own draft; 422 = bad
-    cron, a limit reached, a column named `published_at` (reserved — refine the draft to
-    rename it), or the candidate no longer runs (draft it again); 503 = the dataset saved
-    but its schedule didn't attach — call this again with the same args.
-
-    Returns {dataset_id, dataset_name, saved_query_id, task_name ("ds:{email}:{name}"),
-    cron, format, date_mode, schema: [{name, pg_type}], feed_fields, latest_url,
-    placeholder_id_to_poll, build_task_id}.
-    - `latest_url` is a FIXED link to the newest file with no sign-in (the link itself is
-      the key): give it to the user as THE feed URL — for an RSS reader, a syndication
-      partner's poller (rss items carry <company:symbol> and up to 10 <category>), Excel /
-      Google Sheets web import, or another platform's poller. A dashboard reads the
-      published file through get_user_dataset_file, never a replay of `saved_query_id`. It returns 404 until the first
-      build writes a file; with build_now that usually takes minutes.
-    - `feed_fields` (rss/atom only) shows which column fills each item field {title, link,
-      description, pub_date, guid}; tell the user if one fell back (null).
-    list_user_datasets(dataset_name=...) shows the build's last_build_status. The schedule
-    appears in list_scheduled_tasks as `task_name`; delete_scheduled_task(task_name)
-    stops the builds but keeps the dataset and its files; delete_user_data_feed removes
-    the dataset entirely.
-
-    Requires auth (your MCP client attaches the OAuth bearer automatically).
+    Confirm the name and schedule before calling. Limits: 5 datasets per user, and 10 schedules per user shared with scheduled workflows. Errors: 404 = the query_token is not from the caller's own draft; 422 = bad cron, a limit reached, a reserved `published_at` column, or a candidate that no longer runs; 503 = saved but the schedule didn't attach (call again with the same arguments). Requires sign-in. The result carries a `guide`.
     """
     return _ok(await _send(ctx, "POST", "/save-user-dataset", json={
         "draft_id": draft_id,
@@ -453,6 +358,11 @@ async def save_user_dataset(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="List User Datasets", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""
+    Returns {count, datasets: [{name, user_request, output_schema, file_format, date_mode, cron, task_name, last_built_at, last_build_status, last_row_count, latest_url, files: [{run_date, published_at, url}]}]}.
+    New items are reviewed before publishing, up to 40 per build (on a large first build the rest publish as queried and are reviewed on later builds; a failed review publishes the items as queried). The review can correct text from stored sources (a cut-off sentence, a missing fiscal period), add a one-line caveat, or hold an item out (junk, misattributed, off-topic, materially wrong). Links, GUIDs, tickers and dates are never changed, and no figure is published that isn't in the stored data. So a file can hold fewer rows than the query returns, and an item published unreviewed can later be corrected or withdrawn.
+    Rows with a symbol or ticker carry `research_url`, the feed readers' sign-in-free research link: never call it or offer it as a download (the user's own reports come from get_latest_report).
+""")
 async def list_user_datasets(
     ctx: Context,
     dataset_name: Annotated[
@@ -472,31 +382,9 @@ async def list_user_datasets(
         Field(description="True (default) = newest file per build date; false = every version."),
     ] = True,
 ) -> ListUserDatasetsResult:
-    """List the user's own saved datasets (from save_user_dataset) with their build status and download links to the published files.
+    """The user's own saved datasets (from save_user_dataset) with each one's schedule, last build status and links to its published files. `latest_url` is the fixed, sign-in-free link to the newest file: the answer to "what's my feed URL?". Each dated file's `url` is a presigned link valid 12 hours: hand it to the user, never fetch it into the chat or store it. To read a file's rows (a dashboard, a summary), call get_user_dataset_file.
 
-    New items are reviewed before publishing, up to 40 per build (on a large first build
-    the rest publish as queried and are reviewed on later builds; a failed review publishes
-    the items as queried). The review can correct text from stored sources, add a one-line
-    caveat, or hold an item out; links, GUIDs, tickers and dates are never changed. So a
-    file can hold fewer rows than the query returns, and an item already published
-    unreviewed can later be corrected or withdrawn.
-
-    Returns {count, datasets: [{name, user_request, output_schema, file_format,
-    date_mode, cron, task_name, last_built_at, last_build_status, last_row_count,
-    latest_url, files: [{run_date, published_at, url}]}]}. `latest_url` is the fixed,
-    sign-in-free link to the newest file — the one to give for "what's my feed URL?" (an rss
-    file's items carry <company:symbol> and <category> for syndication partners). To read a
-    file's rows (a dashboard, a summary), call get_user_dataset_file. Rows with a symbol or
-    ticker carry `research_url`, the feed readers' sign-in-free research link — never call
-    it or offer it as a download (the user's own reports come from get_latest_report).
-    `last_build_status` is written,
-    unchanged (same rows as the last file, so no new file), empty, too_large (over 500k
-    rows), schema_drift (columns no longer match the saved schema — re-draft and re-save
-    under the same name) or failed.
-
-    Each file `url` is a presigned link valid 12 HOURS: hand it to the user as a link; never
-    fetch the file into the chat or store the link. Not rate-limited beyond the plan
-    quota. Requires auth (your MCP client attaches the OAuth bearer automatically).
+    `last_build_status`: written, unchanged (same rows, no new file), empty, too_large (over 500k rows), schema_drift (columns no longer match: re-draft and re-save under the same name) or failed. Requires sign-in. The result carries a `guide`.
     """
     if start_date and end_date and end_date < start_date:
         raise ToolError(f"end_date {end_date} is before start_date {start_date}.")
@@ -661,7 +549,7 @@ async def delete_user_data_feed(
     ctx: Context,
     dataset_name: Annotated[str, Field(description="The dataset's `name`, as list_user_datasets shows it.")],
 ) -> DeleteUserDataFeedResult:
-    """Delete one of the user's own datasets completely: its schedule, every file it built, its fixed latest_url link, and the saved query behind it. It can't be undone — confirm with the user first, naming the dataset. To only stop the builds and keep the files, use delete_scheduled_task("ds:{email}:{name}") instead.
+    """Delete one of the user's own datasets completely: its schedule, every file it built, its fixed latest_url link, and the saved query behind it. It can't be undone — confirm with the user first, naming the dataset. To only stop the builds and keep the files, remove the dataset's schedule (task "ds:{email}:{name}") instead.
 
     Returns {msg, dataset_id, schedule_deleted, files_deleted, saved_query_deleted}.
     Errors: 404 = the user has no dataset of that name; 503 = a step failed partway —

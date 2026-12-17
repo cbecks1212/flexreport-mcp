@@ -20,7 +20,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from client import MissingAuthError, auth_headers, get_client
-from core import mcp, _inbound_request, _send, _ok, _too_many_requests
+from core import guide, mcp, _inbound_request, _send, _ok, _too_many_requests
 from schemas.event_subscriptions import (
     DeleteSubscriptionResult,
     QuoteStreamResult,
@@ -251,6 +251,12 @@ async def _read_sse(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Stream Realtime Events (Ad-Hoc)", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""
+    Returns {"events": [...], "cursor": "<last id seen>", "closed": null | reason, "elapsed_seconds": n}. Each event is the object list_realtime_events returns ({event_type, symbol, payload, published_at, id}: summary, thesis impact, significant changes, citations), the moment it publishes.
+    There is NO PDF link on an event: its report lands a few minutes later, announced on `report_plan` ({symbol, event_type, planned_at, queued_at, plan_key, report_key}); get_latest_report([symbol]) then returns it (`stale: false`). Stale or missing with no report on the way -> generate_report_for_stock(ticker).
+    The cursor advances on heartbeats too (events the filter dropped), so an empty `events` list with a moved cursor is normal on a quiet tape. `closed` set means the server ended the stream: do not reconnect with that id.
+    Dashboard delivery: the page calls this tool in its own loop, carrying `cursor` from read to read, and renders each event as it lands; one prompt keeps the stream open. If the page cannot reach this server, run the loop yourself and write each event into the dashboard's shared store.
+""")
 async def stream_events(
     ctx: Context,
     topics: _Topics = None,
@@ -259,57 +265,11 @@ async def stream_events(
     max_events: _MaxEvents = 20,
     max_wait_seconds: _MaxWait = 30,
 ) -> StreamReadResult:
-    """Listen for realtime events as they publish — a bounded read of the backend's
-    ad-hoc SSE stream (`GET /events`), filter passed inline, nothing saved server-side.
+    """Listen for realtime events as they publish: a bounded read of the ad-hoc stream, with the filter passed inline and nothing saved server-side. Returns after `max_events` matched events or `max_wait_seconds` (cap 55 s); call again to keep listening and ALWAYS pass the returned `cursor` back, or the next call starts at "now" and drops what published in between. Omit `cursor` on the first call.
 
-    SCREENING THE STREAM FOR OPPORTUNITIES ("watch the stream for new ideas", "flag
-    anything worth a look"): call get_workflow("stock-screener") first. Its live loop
-    seeds leads from the 12h cache, then triages and researches each batch this tool
-    returns; you run that procedure yourself, read by read.
+    `topics` (any mix): event types or families from list_options("event_types"), plus the stream-only `report_plan` topic, a frame each time a symbol's new report is published (then get_latest_report([symbol]) returns it). `symbols`: tickers (13f_* filer events carry the filer's CIK). Neither = everything; an unknown topic is a 422 listing the allowed values.
 
-    DEFAULT DELIVERY — BUILD A DASHBOARD: when the user asks to stream / watch / keep
-    listening for live events, build a live dashboard (in Claude, an Artifact) whose
-    page calls this tool in its own loop, carrying `cursor` from read to read, and
-    renders each event as it lands. One prompt then keeps the stream open with no agent
-    turn per read. If the page cannot reach this server, run the loop yourself and write
-    each event into the dashboard's shared store. Stream into chat only when the user
-    asks for that, or the client cannot render a dashboard.
-
-    Returns {"events": [...], "cursor": "<last id seen>", "closed": null | reason,
-    "elapsed_seconds": n}. Each item in `events` is the same object `list_realtime_events` returns for that
-    type ({event_type, symbol, payload, published_at, id}) — summary, thesis impact,
-    significant changes, citations — the moment it publishes, no polling of the 12h
-    cache. There is NO PDF link on an event: the event's report lands a few minutes
-    later, announced on the `report_plan` topic, and get_latest_report([symbol]) then
-    returns it (stale or missing with no report on the way -> generate_report_for_stock,
-    ticker only).
-
-    THE LOOP: a call returns after `max_events` matched events or `max_wait_seconds`
-    (cap 55 s), whichever comes first — call it again to keep listening, and ALWAYS
-    pass the returned `cursor` back in: this stream keeps no state, so without it
-    the next call starts at "now" and drops whatever published in between. The
-    cursor advances on heartbeats too (events the filter dropped), so an empty
-    `events` list with a moved cursor is normal on a quiet tape. Omit `cursor` on
-    the first call to start at now. For a subscription that resumes by itself, use
-    register_event_subscription + stream_event_subscription instead.
-
-    `topics` (optional, any mix; case-insensitive):
-      - an event type from list_options("event_types") — eps_update, 8k_release,
-        transcript_update, ir_publication, biggest_mover, 13f_new, strategy_update, ...
-      - a family from the same listing — earnings, news, market_movement,
-        institutional_ownership, analyst_activity, strategy, prediction — which
-        matches every type in it, including types added later;
-      - `report_plan` (stream-only): a frame each time a symbol's new report is
-        PUBLISHED — its document is already written ({symbol, event_type, planned_at,
-        queued_at, plan_key, report_key}); the next step is get_latest_report([symbol]),
-        which returns it (`stale: false`). Subscribe to it to stream research as it is
-        written.
-    `symbols` (optional): tickers; 13f_* filer events carry the filer's CIK in the
-    symbol slot. No topics and no symbols = everything. Unknown topic -> 422 with the
-    allowed lists in `detail`.
-
-    `closed` set means the server ended the stream — do not reconnect with that id.
-    Requires auth (your MCP client attaches the OAuth bearer automatically).
+    For a live-streaming ask, the default delivery is a dashboard (in Claude, an Artifact) whose page loops this call with its cursor; stream into chat only when asked. Screening the stream for ideas: get_workflow("stock-screener") first. For a subscription that resumes by itself, use register_event_subscription. Requires sign-in. The result carries a `guide`.
     """
     params: dict[str, Any] = {}
     if topics:
@@ -416,6 +376,9 @@ async def register_event_subscription(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Stream Event Subscription (Resumable)", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
+@guide("""
+    An `event` item is the full realtime event: use it directly. To hand over research, call get_latest_report([symbol]) first (batch up to 50 symbols); only if it comes back stale or missing with no report on the way, a generate_report_for_stock(ticker) note. A `report_plan` item means the symbol's new report was just published: get_latest_report([symbol]) returns it.
+""")
 async def stream_event_subscription(
     ctx: Context,
     subscription_id: _SubscriptionId,
@@ -427,36 +390,9 @@ async def stream_event_subscription(
     max_events: _MaxEvents = 20,
     max_wait_seconds: _MaxWait = 30,
 ) -> StreamReadResult:
-    """Read the next events on a saved subscription — a bounded read of
-    `GET /event-subscription/{subscription_id}` that resumes from the position saved
-    when the previous read closed, so repeated calls see every matching event exactly
-    once with no gap and no replay.
+    """Read the next events on a saved subscription (from register_event_subscription): a bounded read that resumes from the position saved when the previous read closed, so repeated calls see every matching event exactly once, with no cursor bookkeeping. Same result shape and limits as stream_events (`max_events`, `max_wait_seconds` up to 55 s); `cursor` only overrides the saved position for one read.
 
-    For a live-streaming ask, the default is a dashboard (in Claude, an Artifact) that
-    loops stream_events with its cursor — see stream_events; a page should prefer that
-    ad-hoc stream, since a subscription read can stall.
-
-    Returns {"events": [...], "cursor": "<last id seen>", "closed": null | reason,
-    "elapsed_seconds": n} — same shape and event objects as stream_events. A call returns after `max_events`
-    matched events or `max_wait_seconds` (cap 55 s); call again to keep listening. The
-    API saves the cursor when this read closes the connection, so the next call resumes
-    correctly WITHOUT passing `cursor`. Pass `cursor` only to override the saved
-    position for one connection (e.g. re-read from an earlier frame id); it is not
-    persisted.
-
-    An empty `events` list means nothing matched in the window, not that the
-    subscription is broken. `closed` = "subscription deleted" means it was removed
-    mid-stream — do not reconnect. 404 `unknown subscription_id` covers both a missing
-    id and another user's id (indistinguishable by design).
-
-    Acting on what arrives: an `event` item is the full realtime event (use it
-    directly); to hand over research, get_latest_report([symbol]) first (it returns in
-    seconds; batch up to 50 symbols per call), and only if it comes back stale/missing
-    with no report on the way a generate_report_for_stock(ticker) note. A `report_plan`
-    item means the symbol's new report was just published: get_latest_report([symbol])
-    returns it.
-
-    Requires auth (your MCP client attaches the OAuth bearer automatically).
+    For a dashboard, prefer the ad-hoc stream_events loop: a subscription read can stall. An empty `events` list means nothing matched in the window. `closed` = "subscription deleted" means stop reconnecting. 404 covers both a missing id and another user's id. Requires sign-in.
     """
     sid = (subscription_id or "").strip()
     if not sid:

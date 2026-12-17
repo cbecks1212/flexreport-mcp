@@ -8,7 +8,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from core import mcp, _send, _ok, _is_error, compact_output
+from core import guide, mcp, _send, _ok, _is_error, compact_output
 from schemas.api_options import EventType, MarketCap, Sector
 from schemas.realtime_events import (
     CompanySnapshotResult,
@@ -38,6 +38,27 @@ RealtimeMarketCap = MarketCap
     structured_output=False,
 )
 @compact_output
+@guide("""
+    Both scopes return `your_tools`: the tools this user relies on most, most used first (absent for a new user). When several next steps fit, prefer those.
+
+    WITH symbols (GET /situate-company, one call per symbol). Returns {"situations": {SYMBOL: situation}}; a symbol that failed carries {"error"} instead.
+      present_types   event types with a node in the window
+      web             {nodes, edges}: the newest node per event type and per table over window_days. Edges carry `cause`: same_chain_run (observed: one chain run wrote both, so a table linked this way to the event REFLECTS it), lineage (declared), co_occurrence (temporal only, never causation). `at` is a write time, not a business date. Node `fetch` hints name the follow-up call; pass a signed_query_url to get_signed_sql_drilldown verbatim.
+      cards           event-type cards: persisted_in, sources, entails (tables written by layer, and realtime events that follow with rate and lag), preceded_by
+      relations       table cards: layer, refreshed_by (schedule, next_run_at), and read_by, THE TOOL THAT READS IT. Prefer the first tool there over explore_data_catalogue (company_financials for the EDGAR statements, get_company_snapshot, predict_earnings_move, ...).
+      entailed        tables the events entail, routed to this company's EDGAR or FMP side; edgar_filer / routed_out / source_routing say which side (never query a routed_out table for it)
+    Then: a node still inside the 12h cache -> list_realtime_events(event_type, tickers=[symbol]); older -> its card's persisted_in table. For a table that refreshed for the event, call its read_by tool first, e.g. company_financials(symbol, financial_type=<the table>, limit=5, line_items=[...]). A table whose next_run_at is after the event still shows the prior period. An empty web is not a quiet week: widen window_days (up to 90).
+
+    NO symbols (GET /situate-market). Returns {shape, routed_from, order, types, event_types, market, ...}:
+      shape           named_types | family | sweep (nothing named: no default family)
+      routed_from     what decided the order: `by` = explicit | question | none
+      order           up to 4 event types, in reading order
+      types[T]        card (trimmed ontology card: persisted_in, followers, ...), cache {count, newest_at, oldest_at, tickers, or members with member_kind cik | strategy | singleton}, reports {fresh, stale, report_date}
+      event_types     the whole realtime corpus (type, family, description)
+      market          exchange, is_open, session
+      degraded_sources  realtime_cache / report_inventory when one was unreachable: counts are then unknown, NOT zero
+    Then: list_realtime_events(event_type=T, tickers=[...]) in `order`, skipping a type whose cache.count is 0 (the 12h cache is cold for it; say so, it is not evidence nothing happened). Narrow every follow-up with tickers=[...] to the names just seen. For research on the names that stand out, take the types that carry `reports` into list_available_reports(event_types=[...], report_date=<types[T].reports.report_date>), then get_latest_report. A family with no realtime types returns `message` naming its durable tables. get_event_ontology gives any full card.
+""")
 async def situate(
     ctx: Context,
     symbols: Annotated[
@@ -54,7 +75,9 @@ async def situate(
     card_types: Annotated[
         Optional[list[str]],
         Field(description="WITH symbols: return cards only for these event types instead of every type present; "
-                          "entailed and relations shrink with them. E.g. [\"financials_release\"] with event_type.",
+                          "entailed and relations shrink with them. E.g. [\"financials_release\"] with event_type. "
+                          "Same values as event_type (list_options(\"event_types\")); 13F cards are "
+                          "13f_new, 13f_exited, 13f_significant_position_change.",
               max_length=20),
     ] = None,
     window_days: Annotated[
@@ -105,86 +128,13 @@ async def situate(
                           "market card.", max_length=30),
     ] = None,
 ) -> dict[str, Any]:
-    """THE FIRST CALL. What is going on right now — for named companies, or for the whole market — from the backend's situation endpoints. Call it before any other flexreport tool on anything about a company, an event, or "now".
+    """Orient before answering anything about a company, an event or the market right now. With `symbols`: each company's recent events in order (its event web), what each event type entails, and the tool that reads each refreshed table (`read_by`). Without `symbols`: the market, as up to 4 event types in reading order, with what the 12-hour realtime cache holds and how many reports are ready.
 
-    Screening for NEW opportunities (ideas, a screen, "what's worth a look", watching the
-    stream for openings)? Call get_workflow("stock-screener") first: it sequences situate
-    with the other tools.
+    Call it first for company catch-ups ("what happened at X?", "how did X's quarter look?") and before aiming explore_data_catalogue, list_realtime_events or a report tool at a company. For one event, pass it as both `event_type` and `card_types` (half the payload). For market questions, name `event_types` or `family` when you can, otherwise pass the user's words as `question`. Screening for new ideas: call get_workflow("stock-screener") first.
 
-    Both scopes also return `your_tools`: the tools this user relies on most, most used
-    first (absent for a new user). When several next steps fit, prefer those.
+    Skip it only for pure enumeration (list_options), fetching an existing report (get_latest_report) or a metric history with no event in it (company_financials; explore_data_catalogue across companies).
 
-    TWO SCOPES (each parameter's description says which it belongs to):
-
-    WITH symbols -> GET /situate-company, one call per symbol. For "catch me up on
-    X", "what happened at X / why", "how did X's quarter look", and BEFORE aiming
-    explore_data_catalogue, list_realtime_events or a report tool at a company. When
-    the question is about one event, pass it as `event_type` AND `card_types` (halves
-    the payload: the cards of every other present type are dropped):
-      situate(symbols=["OKTA"])                                           catch-up
-      situate(symbols=["MAR"], event_type="financials_release",
-              card_types=["financials_release"])                         the 10-Q
-    Returns {"situations": {SYMBOL: situation}} (a symbol that failed carries
-    {"error"} instead):
-      present_types   event types with a node in the window
-      web             {nodes, edges}: the newest node per event type and per table
-                      over window_days. Edges carry `cause`: same_chain_run (observed:
-                      one chain run wrote both — a table linked this way to the event
-                      REFLECTS it), lineage (declared), co_occurrence (temporal only,
-                      never causation). `at` is a write time, not a business date.
-                      Node `fetch` hints name the follow-up call; a signed_query_url
-                      goes to get_signed_sql_drilldown verbatim.
-      cards           event-type cards: persisted_in, sources, entails (tables written
-                      by layer, and realtime events that follow with rate and lag),
-                      preceded_by
-      relations       table cards: layer, refreshed_by (schedule, next_run_at), and
-                      read_by — THE TOOL THAT READS IT. Prefer the first tool there
-                      over explore_data_catalogue (company_financials for the EDGAR
-                      statements, get_company_snapshot, predict_earnings_move, ...).
-      entailed        tables the events entail, routed to this company's EDGAR or FMP
-                      side; edgar_filer / routed_out / source_routing say which side
-                      (never query a routed_out table for it)
-    Then: a node still inside the 12h cache -> list_realtime_events(event_type,
-    tickers=[symbol]); older -> its card's persisted_in table. For a table that
-    refreshed for the event, call its read_by tool first, e.g.
-    company_financials(symbol, financial_type=<the table>, limit=5, line_items=[...]).
-    A table whose next_run_at is after the event still shows the prior period. An
-    empty web is not a quiet week: widen window_days.
-
-    NO symbols -> GET /situate-market. For "any earnings today?", "most significant
-    investor decks today", "which hedge funds exited?", "what's going on?". Name the
-    types yourself when you can (`event_types`, else `family`); otherwise pass the
-    user's words as `question`:
-      situate(event_types=["ir_publication"])        decks today: step 1 = decks
-      situate(family="earnings")                     the earnings episode in order
-      situate(question="what's going on?")           a sweep: one entry per episode
-    Returns {shape, routed_from, order, types, event_types, market, ...}:
-      shape           named_types | family | sweep (nothing named: no default family)
-      routed_from     what decided the order: `by` = explicit | question | none
-      order           up to 4 event types, in reading order
-      types[T]        card (trimmed ontology card: persisted_in, followers, ...),
-                      cache {count, newest_at, oldest_at, tickers — or members with
-                      member_kind cik | strategy | singleton}, reports {fresh, stale,
-                      report_date}
-      event_types     the whole realtime corpus (type, family, description)
-      market          exchange, is_open, session
-      degraded_sources  realtime_cache / report_inventory when one was unreachable:
-                      counts are then unknown, NOT zero
-    Then: list_realtime_events(event_type=T, tickers=[...]) in `order`, skipping a
-    type whose cache.count is 0 (the 12h cache is cold for it — say so; it is not
-    evidence nothing happened). Narrow every follow-up with tickers=[...] to the names
-    just seen. For the research on the names that stand out, take the types that carry
-    `reports` into list_available_reports(event_types=[...],
-    report_date=<types[T].reports.report_date>), then get_latest_report. A family with no realtime types returns `message` naming
-    its durable tables.
-
-    Skip this tool ONLY for pure enumeration (list_options), an explicit "get me the
-    existing report" (get_latest_report), or a metric-history question with no event
-    in it ("Micron EPS over 8 quarters" -> company_financials(symbol="MU", limit=8,
-    line_items=["epsDiluted"]); cross-company or non-statement history ->
-    explore_data_catalogue). get_event_ontology gives any full card.
-
-    Requires auth (your MCP client attaches the OAuth bearer automatically).
+    The result carries a `guide`: how to read it and which call comes next. Requires sign-in.
     """
     syms = list(dict.fromkeys(s.strip().upper() for s in symbols or [] if s and s.strip()))[:5]
     if not syms:
@@ -347,55 +297,20 @@ def _validation_text(detail: Any) -> Optional[str]:
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Company Snapshot", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""
+    POINT-IN-TIME ONLY: each block is an independently sourced current cut with its own as-of date (the institutional-ownership block is the latest 13F snapshot, and can be a quarter old). The blocks are not a comparable historical series: never read a trend off them or treat two blocks' dates as the same instant.
+
+    Pair it with situate(symbols=[symbol]). The snapshot states that the thesis shifted, the valuation signal changed or ownership moved; it does NOT say why. Quote the snapshot for the current position and situate's web for the sequence that explains it. A snapshot alone reads as a verdict with no evidence.
+
+    Two honest limits: (1) situate's web defaults to a 14-day window; widen `window_days` (up to 90) before saying the snapshot is unexplained. (2) A block's driver may sit well outside any window, so the absence of a matching event is NOT proof the snapshot moved for no reason.
+""")
 async def get_company_snapshot(
     ctx: Context,
     symbol: Annotated[str, Field(description="Covered ticker, e.g. \"AAPL\".")],
 ) -> CompanySnapshotResult:
-    """Fetch a structured, POINT-IN-TIME company snapshot — no report generation needed.
+    """A point-in-time company snapshot, synchronous and cheap: a company summary (thesis, bull and bear case), a financial overview (variant-perception notes with citations, Piotroski score, valuation signal), price performance and the latest daily technical indicators, the top recent news, institutional ownership by investor type, and analyst ratings with the consensus. The `price_targets` block is decommissioned (always null): never quote a price target from it.
 
-    Returns, for `symbol`: a company summary with thesis, bull and bear case; a
-    financial overview (variant-perception notes with citations, Piotroski score,
-    valuation signal); price performance (1M/3M/6M/12M) and the latest daily
-    technical indicators; the top recent news articles; institutional ownership by
-    investor type; and analyst ratings with the consensus. The `price_targets` block
-    is decommissioned: its values are null and `active_coverage` is false, so never
-    quote a price target from it. Synchronous and cheap — prefer this for a quick
-    CURRENT read instead of generating a full PDF report. The thesis is general
-    research, not personal investment advice.
-
-    *** POINT-IN-TIME ONLY — THIS IS NOT A TIME SERIES. *** It captures where the
-    company stands right now, not how it got there. Do NOT use it to answer
-    temporal / trend / "over time" questions (e.g. "how has X evolved over the
-    past year", "quarter-over-quarter trend", "activity over the last 12 months",
-    "since ..."). Each block is an independently-sourced current cut with its own
-    as-of date (e.g. the institutional-ownership block is the latest 13F holder
-    snapshot), so the blocks are NOT a comparable historical series — reading a
-    trend off them, or treating two blocks' as-of dates as the same instant,
-    produces spurious results. For anything time-series, historical, or
-    "how did this change", use `explore_data_catalogue` instead.
-
-    Scope caveat: the snapshot is a FIXED set of current blocks, not the full
-    catalogue. Absence of a data domain HERE does NOT mean Flexreport lacks it —
-    do not infer coverage gaps from this tool. Route "which symbols / values are
-    available" enumerations to `list_options` (instant), and "do you have data
-    on <topic>" questions that need actual data to `explore_data_catalogue`.
-
-    *** RUN IT AFTER `situate(symbols=[symbol])`. *** This tool gives the WHAT
-    (where the company stands); situate's event web gives the WHY (the events that
-    got it there, in order, and how they connect). The snapshot states that the
-    thesis shifted, the valuation signal changed, or ownership moved; it does NOT
-    say what caused any of it. So whenever the user asks about a company generally,
-    or follows a snapshot with "why?" / "what changed?", read both together: quote
-    the snapshot for the current position, and situate's web for the sequence that
-    explains it. Presenting a snapshot alone as the whole picture is the failure
-    mode — it reads as a verdict with no evidence.
-
-    Two honest limits when pairing them. (1) situate's web defaults to a 14-day
-    window; a driver older than that needs `window_days` widened (up to 90) before
-    you can say the snapshot is unexplained. (2) The blocks here carry their own
-    as-of dates — a 13F ownership block can be a quarter old, so the event that
-    explains it may sit well outside any window. Absence of a matching event is
-    NOT proof the snapshot moved for no reason.
+    Use it for a quick current read instead of generating a PDF report, after situate(symbols=[symbol]): the snapshot is the WHAT, situate's event web the WHY. It is not a time series: for trends or "how did this change", use company_financials (one company's statements) or explore_data_catalogue. It holds a fixed set of blocks, so a domain missing here is not a coverage gap (use list_options or explore_data_coverage). The thesis is general research, not personal investment advice.
     """
     return _ok(await _send(
         ctx, "GET", "/get-company-snapshot",
@@ -404,6 +319,24 @@ async def get_company_snapshot(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Event Ontology", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""
+    An event_type card carries:
+      about                    what the event is ABOUT: symbol | filer | strategy. A 13F event is a FILER's action across N names; the symbol you asked about is one of them.
+      persisted_in             the durable table to read once the event has aged out of the realtime cache (realtime_cache_ttl_hours, 12h); list_realtime_events returns [] after that, but the data is still in this relation.
+      entails.<layer>          the relations WRITTEN by the same chain run (mined, with run counts) plus every view above them (pg_depend), bucketed base / silver / gold / dimension / analysis. These tables are FRESH because this event fired: name them explicitly in explore queries.
+      entails.realtime_events  event types that usually FOLLOW, each with rate, median_lag_hours, lift, mode (trigger = dispatched by the same chain, near-certain; sequence = world-ordered, independently detected, probabilistic), certainty / expected_within_hours when declared, and persisted_in.
+      preceded_by              the inverse: what should ALREADY exist earlier in the web.
+      episodes                 named world-order sequences (earnings, realtime_mover, thirteen_f_cycle, news) with this event's position.
+      produced_by[].schedule   the workflow that publishes it, its cron, and next_run_at (America/New_York).
+      deepened_by              the tools that deepen this event once you have its payload.
+      informs                  DOMAIN causality (news -> prices, earnings -> estimates): what an analyst checks next. Declared and the WEAKEST edge; never present it as lineage.
+      evidence                 how many of these events the platform has seen.
+    A relation card carries: layer, family, cadence (update_frequency + prose), derives_from / feeds (pg_depend), computed_from / computes (LLM and model writers), refreshed_by[].schedule with next_run_at, read_by (the MCP tools that read it), entailed_by (event types), informs.
+
+    THE FRESHNESS CHECK: compare a web node's `at` with a downstream relation's refreshed_by[].schedule[].next_run_at. If next_run_at is AFTER the event, that relation does NOT reflect the event yet. Do not query it for the reaction: use the intraday tools (detect_intraday_outlier_jumps, get_aftermarket_data) or say the daily table lags.
+
+    Every edge carries `provenance` (mined | declared | pg_depend | static:tasks.py | beat | catalogue | data_model): mined and pg_depend are facts, declared is the platform's own judgment, informs is domain intuition. Quote the grade when you lean on an edge. format="triples" returns raw subject-predicate-object rows instead of cards. degraded=true means the table has not been built yet, not that the type is unknown.
+""")
 async def get_event_ontology(
     ctx: Context,
     event_type: Annotated[
@@ -423,74 +356,11 @@ async def get_event_ontology(
         Field(description="cards (grouped, default) or triples (raw subject-predicate-object rows)."),
     ] = "cards",
 ) -> EventOntologyResult:
-    """The platform's event ONTOLOGY — what an event TYPE means for everything else. Call it FIRST on any real-time, single-company, or event-driven request; it is the map the other calls are planned from.
+    """The event ontology: what an event type means for everything else. For each type: the tables written when it fires, the events that usually follow (rate, lag), where its payload lives once the 12-hour realtime cache expires (`persisted_in`), which schedule refreshes each table and its `next_run_at`, and which tool reads each table. Synchronous, public, symbol-independent and cacheable: fetch once per event type and reuse it for the conversation.
 
-    ===> For a named company, `situate(symbols=[...])` returns the cards of the event
-    types in its web and the table cards they entail — start there. Call this tool
-    directly for the FULL card of an event type, a relation card, a whole family, or
-    the unfiltered graph.
+    For a named company, situate(symbols=[...]) already returns the cards for its events. Call this for a full card, a relation card, a whole family, or the unfiltered graph (~230 KB). Pass exactly one filter for a small card (~5-10 KB): `event_type`, `relation` or `family`; a situate web node's `type`, `relation` and `family` are the join keys.
 
-    ===> REQUISITE for: any real-time / live-events request, any "what
-    happened / why / catch me up" question, and BEFORE aiming explore_data_catalogue or
-    generate_report_for_stock at a company whose situation is event-driven. Cheap,
-    synchronous, public, symbol-INDEPENDENT and cacheable — fetch once per event type
-    (or once unfiltered, ~230 KB) and reuse for the whole conversation.
-
-    Pass exactly ONE filter for a small card (~5-10 KB):
-      event_type="eps_update"        one event type and the relations it entails
-      relation="eod_stock_prices"    one table/view and the event types that entail it
-      family="earnings"              every event type and relation in a family
-    No filter -> the whole class graph (21 event types, ~300 relations, 20 tools).
-    Event-web items (`type`) and situate web nodes carry the join keys verbatim: pass a node's
-    `type` as event_type, its `relation` as relation, its `family` as family.
-
-    An event_type card carries:
-      about                    what the event is ABOUT: symbol | filer | strategy. A 13F
-                               event is a FILER's action across N names — the symbol
-                               you asked about is one of them.
-      persisted_in             the durable table to read once the event has aged out
-                               of the realtime cache (realtime_cache_ttl_hours, 12h) —
-                               list_realtime_events returns [] after that; the data is
-                               still there, in this relation.
-      entails.<layer>          the relations WRITTEN by the same chain run (mined, with
-                               run counts) plus every view above them (pg_depend),
-                               bucketed base / silver / gold / dimension / analysis.
-                               These are the tables that are FRESH because this event
-                               fired — name them explicitly in explore queries.
-      entails.realtime_events  event types that usually FOLLOW, each with rate,
-                               median_lag_hours, lift, mode (trigger = dispatched by the
-                               same chain, near-certain; sequence = world-ordered,
-                               independently detected, probabilistic), certainty /
-                               expected_within_hours when declared, and persisted_in.
-      preceded_by              the inverse — what should ALREADY exist earlier in the web.
-      episodes                 named world-order sequences (earnings, realtime_mover,
-                               thirteen_f_cycle, news) with this event's position — the
-                               whole shape of the situation from any one member.
-      produced_by[].schedule   the workflow that publishes it, its cron, and
-                               next_run_at (America/New_York).
-      deepened_by              the tools that deepen this event once you have its payload.
-      informs                  DOMAIN causality (news -> prices, earnings -> estimates):
-                               what an analyst checks next. Declared and the WEAKEST
-                               edge — never present it as lineage.
-      evidence                 how many of these events the platform has seen.
-
-    A relation card carries: layer, family, cadence (update_frequency + prose),
-    derives_from / feeds (pg_depend), computed_from / computes (LLM and model writers),
-    refreshed_by[].schedule with next_run_at, read_by (the MCP tools that read it),
-    entailed_by (event types), informs.
-
-    THE FRESHNESS CHECK — the reason this tool exists: compare a web node's `at` with a
-    downstream relation's refreshed_by[].schedule[].next_run_at. If next_run_at is AFTER
-    the event, that relation does NOT reflect the event yet. Do not query it for the
-    reaction — use the intraday tools (detect_intraday_outlier_jumps,
-    get_aftermarket_data) or say the daily table lags.
-
-    Every edge carries `provenance` (mined | declared | pg_depend | static:tasks.py |
-    beat | catalogue | data_model), the same honesty axis as the web's `cause`: mined
-    and pg_depend are facts, declared is the platform's own judgment, informs is domain
-    intuition. Quote the grade when you lean on an edge. format="triples" returns raw
-    subject-predicate-object rows instead of cards. degraded=true means the table has
-    not been built yet, not that the type is unknown.
+    Its main use is the freshness check before querying a table for an event's reaction. The result carries a `guide` to the card fields and the check.
     """
     params: dict[str, Any] = {"format": format}
     if event_type:

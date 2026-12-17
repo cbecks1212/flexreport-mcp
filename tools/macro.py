@@ -9,7 +9,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from core import mcp, _send
+from core import guide, mcp, _send
 from schemas.macro import (
     FedSpeechSignalsResult,
     FredLookupResult,
@@ -61,6 +61,17 @@ def _empty_note(what: str, filters: dict[str, Any]) -> str:
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Macro Signals", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""
+    Returns {"filters", "derived", "non_derived", "note"}.
+    DERIVED (read first, for the regime): {signal_key, label, pillar, as_of, value, chg_1m, chg_3m, zscore_2y, regime, last_updated}. Lead with regime, backed by value, chg_1m / chg_3m and zscore_2y; regime can be null, then describe the state from the numbers. as_of is when the signal was calculated; its FRED inputs can be older. There are only a few signals and none for growth, housing or commodities: back any conclusion with non_derived.
+    NON_DERIVED (the evidence), one row per live FRED series, most popular first: {series_id, title, pillar, value_type, transform_class, units, native_freq, is_live, days_stale, as_of, level, chg_1m, chg_3m, chg_6m, chg_12m, chg_1m_bp, chg_3m_bp, chg_12m_bp, yoy_pct, qoq_pct, zscore_2y, pctile_5y, trend}. Read the fields that match transform_class:
+      bp_delta_z -> chg_*_bp (basis points) + zscore_2y
+      growth_yoy -> yoy_pct
+      level_z_pct -> zscore_2y + pctile_5y
+      pct_change_z / smoothed_pct -> chg_* + trend
+    `level` is the latest reading in `units`; chg_* are in the same units. as_of is the date of the reading, not today: quote it ("10y at 4.21% as of 2025-06-13"); monthly and quarterly series can be weeks old (days_stale).
+    Where a derived signal and its FRED series disagree on a change, quote the FRED series. get_fred_series_data(series_id) gives one series' history. 422 = a filter failed validation; 429 = rate limit or plan quota.
+""")
 async def get_macro_signals(
     ctx: Context,
     pillar: PillarsRequired,
@@ -81,47 +92,9 @@ async def get_macro_signals(
         Field(description="non_derived rows to return (1-250, default 100). Does not cap derived.", ge=1, le=250),
     ] = 100,
 ) -> MacroSignalsResult:
-    """The one call for a 360-degree view of macro conditions in the given pillars: Flexreport's derived signals for the regime, plus the latest reading of each live FRED series as the evidence, each with its recent changes and where it sits against its own history. Use it for "what does the macro backdrop look like", "are real rates rising", "how tight is labor", "what are credit spreads doing".
+    """A 360-degree view of macro conditions in the given pillars: Flexreport's derived signals (spreads, real rates, breakevens, volatility) for the regime, plus the latest reading of each live FRED series (growth, jobs, inflation, housing, commodities, ...) as the evidence, each with recent changes and where it sits against its own history. For "what does the macro backdrop look like?", "are real rates rising?", "how tight is labor?".
 
-    pillar is required (at least one; pass all 13 for the whole backdrop). series_id narrows
-    non_derived to named FRED series: get the IDs from fred_lookup first, never guess them.
-    signal_key narrows derived to named signals (the keys are listed on the parameter).
-    limit caps non_derived only.
-
-    Returns {"filters", "derived", "non_derived", "note"}.
-
-    READ derived FIRST, for the regime: spreads, real rates, breakevens, volatility. A row is
-    {signal_key, label, pillar, as_of, value, chg_1m, chg_3m, zscore_2y, regime,
-    last_updated}.
-    - Lead with regime, backed by value, chg_1m / chg_3m and zscore_2y. regime can be null:
-      then describe the state from those numbers.
-    - as_of is the date the signal was calculated; the FRED inputs behind it can be older.
-    - derived has only a few signals and none for growth, housing or commodities. Do not rest
-      a conclusion on derived alone: back it with non_derived.
-
-    THEN non_derived, for the evidence: growth, jobs, inflation, housing, commodities. One row
-    per LIVE FRED series, most popular first: {series_id, title, pillar, value_type,
-    transform_class, units, native_freq, is_live, days_stale, as_of, level, chg_1m, chg_3m,
-    chg_6m, chg_12m, chg_1m_bp, chg_3m_bp, chg_12m_bp, yoy_pct, qoq_pct, zscore_2y,
-    pctile_5y, trend}.
-    READ THE FIELDS THAT MATCH transform_class; the others may be filled but are not the
-    signal for that series:
-    - bp_delta_z -> chg_*_bp (change in basis points) + zscore_2y.
-    - growth_yoy -> yoy_pct.
-    - level_z_pct -> zscore_2y + pctile_5y.
-    - pct_change_z / smoothed_pct -> chg_* + trend.
-    - level is the latest reading in `units`; chg_* are in the same units.
-    - as_of is the date of the reading, not today. Quote it ("10y at 4.21% as of
-      2025-06-13"); monthly and quarterly series can be weeks old (days_stale).
-
-    Where a derived signal and its FRED series disagree on a change, quote the FRED series.
-    get_fred_series_data(series_id) gives one series' history.
-
-    An empty result is a valid answer, not an error: `note` is set only when derived and
-    non_derived are both empty. A 422 means a filter failed validation. A 401 means the
-    sign-in expired (your MCP client re-runs OAuth). A 429 means the rate limit or the plan
-    quota was hit. Requires auth (your MCP client attaches the OAuth bearer automatically);
-    counts toward plan quota.
+    `pillar` is required (pass all 13 for the whole backdrop). `series_id` narrows the FRED rows (look IDs up with fred_lookup, never guess); `signal_key` narrows the derived signals; `limit` (1-250, default 100) caps the FRED rows. Read the derived regime first, but never rest a conclusion on it alone. An empty result is valid (`note` explains). Requires sign-in; counts toward plan quota. The result carries a `guide` to the fields.
     """
     body: dict[str, Any] = {"pillar": list(dict.fromkeys(pillar))}
     ids = [s.strip().upper() for s in series_id or [] if s.strip()]

@@ -137,72 +137,18 @@ async def list_options(
         Optional[int], Field(description="Rows to skip, default 0; past the end returns [] (institutional_managers).", ge=0)
     ] = None,
 ) -> ListOptionsResult:
-    """Enumerate the valid values for a parameter, straight from the backend.
-
-    Call this BEFORE guessing a parameter value. `kind` selects which catalog; three
-    kinds are scoped by a query parameter (`ticker`, or `q` / `cik` / `manager_type`) and
-    refuse the call without it:
-
-    - "event_types"                  -> valid `event_type` for `list_realtime_events`
-                                        (eps_update, company_update, biggest_mover, ...)
-    - "financial_items"              -> standardized EDGAR line items ("revenue",
-                                        "operatingIncome") for a CUSTOM report's
-                                        `financial_items` (`generate_report_for_stock`,
-                                        or a scheduled "create-full-report" step)
-    - "financial_ratios"             -> EDGAR ratios ("grossProfitMargin") for that
-                                        report's `ratios`
-    - "as_reported_items"            -> NEEDS `ticker`. The filer's OWN tagged XBRL
-                                        concepts from its 10-Q / 10-K filings — {concept,
-                                        statement_type, label, standard_concept,
-                                        latest_period, facts} — for a custom report's
-                                        `as_reported_financial_items`
-    - "revenue_segments"             -> NEEDS `ticker`. The filer's revenue segments as
-                                        tagged in its filings — {product_label,
-                                        product_member, product_axis, concept,
-                                        latest_period, facts} — for a custom report's
-                                        `revenue_segment` (pass the product_label).
-                                        A name lookup only: never sum members across it
-    - "institutional_managers"       -> NEEDS `q` (name fragment, e.g. "berkshire"),
-                                        `cik` (SEC CIK, any width) and/or `manager_type`
-                                        (from "institutional_investor_types"). Managers as
-                                        {cik, name, category, current_portfolio_value},
-                                        largest first. The value is the 13F cover-page total,
-                                        not AUM, and can include options. Page with `limit`
-                                        and `offset`. Pass the `cik` values, never the names,
-                                        to get_13f_position_changes, get_13f_cik_allocation
-                                        or a custom report's `institutional_ownership`
-    - "sectors"                      -> valid `sector` filter values
-    - "institutional_investor_types" -> investor CATEGORIES (not managers) — the
-                                        `manager_type` values for
-                                        "institutional_managers",
-                                        get_13f_ownership_by_manager_type and
-                                        get_13f_sector_weights
-    - "countries"                    -> covered countries
-    - "fiscal_quarter"               -> the most recent fiscal quarter being reported
-    - "market_cap"                   -> valid `market_cap` buckets (Small-cap,
-                                        Medium-cap, Large-cap, Mega-cap)
-    - "intraday_frequency"           -> supported intraday chart frequencies
-    - "technical_indicators"         -> indicator names accepted by
-                                        `get_technical_indicator_data` (rsi, macd,
-                                        sma_50, ...); an unknown indicator there
-                                        returns a 400 listing this set
-    - "tickers"                      -> the full covered symbol universe as bare
-                                        symbols — equities PLUS ~420 market indices
-                                        as caret-prefixed symbols (^GSPC, ^VIX, ...).
-                                        NOTE: thousands of names — a large payload
-    - "tickers_with_names"           -> {symbol, company_name} pairs for the company
-                                        universe ONLY — market indices are NOT in
-                                        this list, only in "tickers" (an even larger
-                                        payload)
-    - "data_feeds"                   -> the datasets `download_dataset` accepts, as
-                                        {dataset, description, returns ("rows" or
-                                        "download_links"), date_field, event_types
-                                        (valid filter, null = unsupported)}. Call this,
-                                        not download_dataset (3 calls/week), to answer
-                                        "what feeds are there"
-
-    Returns `options` (the values for that kind). Authoritative and never stale: it
-    reads the backend's live config, not a hardcoded list. Public — no auth required.
+    """Enumerate valid values for a parameter from the backend's live config; call it before guessing any value. Public. Returns `options`. Kinds:
+    - event_types: `event_type` values for list_realtime_events and stream topics (types and families)
+    - financial_items / financial_ratios: standardized EDGAR line items and ratios for a custom report
+    - as_reported_items (needs `ticker`): the filer's own XBRL concepts {concept, statement_type, label, standard_concept, latest_period, facts}
+    - revenue_segments (needs `ticker`): the filer's tagged segments (pass `product_label`); a name lookup, never sum members across it
+    - institutional_managers (needs `q` name fragment, `cik` and/or `manager_type`; page with `limit` / `offset`): {cik, name, category, current_portfolio_value} largest first; the value is the 13F cover-page total, not AUM. Pass the CIKs, never names, to the 13F tools
+    - institutional_investor_types: manager categories (the `manager_type` values)
+    - sectors, countries, market_cap, fiscal_quarter (the latest quarter being reported), intraday_frequency
+    - technical_indicators: names get_technical_indicator_data accepts
+    - tickers: the full universe including ~420 indices (^GSPC, ^VIX); thousands of names, a large payload
+    - tickers_with_names: {symbol, company_name} for companies only (no indices); larger still
+    - data_feeds: the feeds download_dataset accepts {dataset, description, returns, date_field, event_types}; call this, not download_dataset (3 calls/week), to answer "what feeds are there"
     """
     wanted = _OPTION_QUERY_PARAMS.get(kind, ())
     given = {"ticker": ticker, "q": q, "cik": cik, "manager_type": manager_type}

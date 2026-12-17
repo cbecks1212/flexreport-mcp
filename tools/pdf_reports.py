@@ -8,7 +8,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from core import mcp, _send, _ok, compact_output
+from core import guide, mcp, _send, _ok, compact_output
 from schemas.pdf_reports import (
     CachedReportsResult,
     DeleteTemplateResult,
@@ -32,6 +32,18 @@ _REPORT_SHAPING_FIELDS = (
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Generate Stock Report", readOnlyHint=False, destructiveHint=True, openWorldHint=False))
+@guide("""
+    On SUCCESS the task result is the note's saved plan, NOT the PDF: call get_latest_report([ticker]) for the document (it comes back `stale: false`). With a `report_plan` subscription open, the ticker's frame says the same without polling.
+
+    Bespoke route for "a report on X covering Y": (1) EXPLORE the named items (list_saved_queries first, then explore_data_catalogue, after situate when event-driven); (2) IDEATE with the user over the result sets; (3) OVERLAY the agreed results into their template (get_user_template returns the markup; none saved -> offer draft_user_template). Faster, iterative, and the user sees the data first.
+
+    CHOOSING CUSTOM SHAPING FIELDS FROM THE ONTOLOGY (do not guess): read situate(symbols=[ticker]) for the latest web node, then get_event_ontology(event_type=node.type), and derive from the card's family and `informs`:
+      earnings family          -> financial_items + estimate_items; add include_as_report_financials when the user wants the filed statement
+      institutional_ownership  -> institutional_ownership CIKs from the node's fetch.cik (a 13F node is FILER-scoped)
+      market_movement / news   -> technical_analysis_items (validate names via list_options)
+      analyst_activity         -> estimate_items + ratios
+    Omit anything the ontology gives no reason for. The tool sets user_override whenever a shaping field is non-empty (the backend 422s shaping fields without it).
+""")
 async def generate_report_for_stock(
     ctx: Context,
     ticker: Annotated[str, Field(description="The ONE ticker to write a new note for, e.g. \"SNOW\".")],
@@ -90,73 +102,13 @@ async def generate_report_for_stock(
                           "window at the SAME period end, so the basis must be explicit."),
     ] = None,
 ) -> StockReportResult:
-    """Write a NEW research note for ONE ticker, now (a few minutes). Never the first call.
+    """Write a NEW research note for ONE ticker (a few minutes); never the first call. The note replaces the symbol's report: later get_latest_report calls return it, and `report_plan` subscribers are notified.
 
-    The fast path is `get_latest_report([ticker])`: every material event already writes
-    the symbol's report as it happens, so it usually exists and comes back in seconds
-    with a `stale` flag. This tool writes a new one on demand: the platform's analyst
-    researches the symbol's latest episode with its own tools (event web, intraday
-    tape, technicals, situate, at most one data exploration), states the platform's
-    official stance, and writes the note. The note REPLACES the symbol's report: later
-    `get_latest_report` calls return it, and `report_plan` subscribers are notified when
-    it lands. Two modes:
+    STANDARD (ticker only): only after get_latest_report returned the ticker `stale` (with no newer report on the way) or `missing`, and the user wants to wait; tell them it takes a few minutes. If `latest_event_at` is minutes old, that event's report is probably still being written: wait instead. Never fan it out across a list.
 
-    STANDARD (ticker only): call it ONLY after `get_latest_report` returned the ticker
-    with `stale: true` or in `missing`, and the user wants a current report rather than
-    the cached one — tell them it takes a few minutes before you start it. If
-    `latest_event_at` is only minutes old, that event's own report is probably still
-    being written: wait for its `report_plan` frame (or call get_latest_report again in
-    a few minutes) instead. Never fan it out across a list of names.
+    CUSTOM (`user_override` plus shaping fields: line items, ratios, segments, indicators, estimates, holder CIKs): the same note steered toward named items, only when the user explicitly wants the Flexreport note written around them. Bespoke asks usually go through explore_data_catalogue and the user's template instead. Look each shaping value up with list_options; never guess. Event context is server-owned.
 
-    CUSTOM (`user_override=true` + the shaping fields, a few minutes; like STANDARD it
-    replaces the symbol's report): the same note, told to cover named line items,
-    ratios, segments, indicators, estimates, or holders. Bespoke asks usually do NOT
-    belong here. The better route for "a report on X covering Y":
-      1. EXPLORE the items the user named — `list_saved_queries` first, then
-         `explore_data_catalogue` (after `situate` when the ask is event-driven);
-      2. IDEATE with the user over the result sets — what to keep, cut, add, compare;
-      3. OVERLAY the agreed results into their template — `get_user_template` returns
-         the markup to lay the content out in with your own document tooling (no
-         template saved -> offer `draft_user_template`).
-    That is faster, iterative, and the user sees the data before it is set in a PDF.
-    Use CUSTOM mode only when the user explicitly wants the Flexreport note written
-    around those items and accepts the few-minute wait. Every parameter
-    after `user_override` shapes a custom report, and the backend rejects it (422)
-    without `user_override=true` — this tool sets the switch for you whenever any of
-    them is non-empty, so a shaped request is never silently served the standard
-    report. Each parameter's description names its vocabulary — never guess, look
-    each one up.
-
-    Event context is SERVER-owned: the backend reads the symbol's latest platform event
-    and frames the report around it. There is no thesis / change-summary / include_* /
-    price-date field any more — do not send editorial steer; unknown keys are ignored.
-
-    CHOOSING THE SHAPING FIELDS FROM THE ONTOLOGY (custom mode only — do not guess):
-    read situate(symbols=[ticker]) for the latest web node, then
-    get_event_ontology(event_type=node.type), and derive from the card's family and
-    `informs`:
-      earnings family          -> financial_items + estimate_items from the fundamentals
-                                  and estimates families the card informs; add
-                                  include_as_report_financials when the user wants the
-                                  filed statement (a 10-Q / 10-K anchored event)
-      institutional_ownership  -> institutional_ownership CIKs from the web node's
-                                  fetch.cik (a 13F node is FILER-scoped: one filer's
-                                  move across several names)
-      market_movement / news   -> technical_analysis_items from the technical_indicators
-                                  family (validate names via list_options)
-      analyst_activity         -> estimate_items + ratios
-    Omit anything the ontology gives no reason for.
-
-    Not `generate_research_report`: that answers an open-ended or multi-company
-    question (peer comps, a theme). This tool is one ticker — and in custom mode, a
-    very clear list of what to cover.
-
-    Asynchronous. Returns {"<TICKER>": {"task_id": "...", "status": "PENDING"}}: read
-    result[ticker]["task_id"] and poll it with `get_task_status` until SUCCESS (a few
-    minutes). The task result is the note's saved plan, NOT the PDF: on SUCCESS call
-    get_latest_report([ticker]) for the document (it comes back `stale: false`). With a
-    `report_plan` subscription open, the ticker's frame says the same without polling.
-    Requires auth (your MCP client attaches the OAuth bearer automatically).
+    For open-ended or multi-company questions use generate_research_report. Asynchronous: returns {TICKER: {task_id, status}}; poll get_task_status. The result carries a `guide`.
     """
     shaping: dict[str, Any] = {
         "financial_items": financial_items,
@@ -222,6 +174,15 @@ async def generate_research_report(
 # ~350 characters per symbol (link + freshness), where the base64 was 118K-744K and five
 # symbols came to 2.2M characters, so the payload no longer needs the unstructured path.
 @mcp.tool(annotations=ToolAnnotations(title="Get Latest Cached Reports", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""
+    Read each symbol's flag before handing anything over:
+      stale: false   -> the PDF reflects the symbol's latest event. Serve it.
+      stale: true    -> an event landed after this PDF (`latest_event_at` says when). If minutes ago, its report is probably still being written: say so and fetch again in a few minutes (or wait for its `report_plan` frame). Otherwise hand over the PDF with that caveat and offer generate_report_for_stock(ticker) (a few minutes). Never fan it out across a list unasked.
+      stale: null    -> freshness cannot be judged: serve the PDF and quote `generated_at` / `age_hours`.
+      in `missing`   -> no report yet: generate_report_for_stock(ticker) writes the first one (say so before starting), or onboard_symbol if the ticker is not covered.
+    `stale_symbols` lists the stale hits; `rendering` is always empty (kept for older clients). `template` is "user" when the PDF is the caller's copy in their saved template.
+    Reading the PDF: download the link (HTTP fetch, or curl -o <SYMBOL>.pdf "<url>") and quote the report from what you read, not from this metadata. A client that cannot fetch a URL but can run code: download_pdf_from_url(url) returns the PDF as base64.
+""")
 async def get_latest_report(
     ctx: Context,
     symbols: Annotated[
@@ -230,70 +191,11 @@ async def get_latest_report(
                           "server-side, at most 100 after dedupe (413 above that)."),
     ],
 ) -> CachedReportsResult:
-    """Get the latest Flexreport research report(s) for one or more tickers. USE THIS BY DEFAULT.
+    """THE DEFAULT for "the report", "the latest research", "analysis" or "the PDF" on named tickers (one or many, up to 100 per call). Fetch-only and fast: every material event writes the symbol's report as it happens, so this returns each symbol's latest PDF in seconds with how current it is. Always call it before generate_report_for_stock.
 
-    ===> THIS IS THE DEFAULT, CORRECT TOOL whenever a user asks for "the report",
-    "research", "the latest research", "analysis", "a writeup", or "the PDF" for a
-    ticker (e.g. "get me the latest research on SNOW"). It is the FAST path, and it
-    only FETCHES: every material event writes the symbol's report as it happens, so
-    this returns the latest document in seconds, with metadata saying how current it
-    is. Nothing is built here. ALWAYS call this before `generate_report_for_stock`,
-    which writes a new note (a few minutes).
+    Each symbol comes back in `result` (a presigned `url` valid ~6 hours, `generated_at`, `age_hours`, `latest_event_at`, `stale`, `template`) or in `missing`. The PDF is behind `url`: hand the link to the user, or download it to read the report yourself; call again for a fresh link, never edit one.
 
-    If the user's intent is an OPEN-ENDED or exploratory QUESTION rather than a request
-    for this existing report, do NOT use this tool — default to `explore_data_catalogue`
-    (fast, interactive), and reach for `generate_research_report` only when the user
-    EXPLICITLY asks for a full deep-dive writeup. A BESPOKE report ("the SNOW report,
-    but built around product revenue and RPO") is not a new note either: explore the
-    items the user named, ideate with them on the result sets, and lay the agreed
-    results out in their template (`get_user_template`) with your own document tooling.
-
-    Accepts one OR many symbols. Returns
-    {"result":    [{"symbol": "AAPL", "url": "<presigned pdf url>",
-                    "generated_at": "<iso utc>", "age_hours": 5.2,
-                    "latest_event_at": "<iso>", "stale": true,
-                    "template": "default"}, ...],
-     "missing":   ["XYZ", ...],
-     "stale_symbols": ["AAPL", ...],
-     "rendering": {}}
-    Every symbol lands in exactly ONE of `result` / `missing`; `stale_symbols` lists the
-    `result` symbols flagged `stale: true`; `rendering` is always empty (kept for older
-    clients). `template` is "user" when the PDF is the caller's own copy in their saved
-    template, "default" for the platform layout. Split a list longer than 100 symbols
-    across calls.
-
-    THE PDF IS BEHIND `url`, not in this response: a presigned link valid ~6h from this
-    call.
-      - To GIVE the user the report: hand them the link to open or download.
-      - To READ it yourself: download the link (an HTTP / web fetch, or
-        `curl -o <SYMBOL>.pdf "<url>"`) and open the PDF; a client that renders PDF
-        pages also sees the charts. Quote the report from what you read, not from the
-        metadata here.
-      - The link serves the symbol's report file as it is when fetched. After ~6h, or
-        to pick up a newer report, call this tool again for a fresh link; never edit
-        or build a URL.
-      - A client that cannot fetch a URL but can run code: download_pdf_from_url(url)
-        returns the same PDF as base64 to decode.
-
-    READ EACH SYMBOL'S FLAG BEFORE YOU HAND ANYTHING OVER:
-      stale: false   -> the PDF reflects the symbol's latest event. Serve it.
-      stale: true    -> an event landed after this PDF (`latest_event_at` says when).
-                        If that was only minutes ago, the event's own report is probably
-                        still being written: say so, and fetch again in a few minutes
-                        (or wait for its `report_plan` frame). Otherwise hand over the
-                        PDF with that caveat and offer generate_report_for_stock(ticker),
-                        which writes a new note in a few minutes. Start it when the user
-                        wants it; never fan it out across a list of names unasked.
-      stale: null    -> no report inputs are known for the symbol, so freshness cannot
-                        be judged. Serve the PDF and quote `generated_at` / `age_hours`.
-      in `missing`   -> no report yet. generate_report_for_stock(ticker) writes the first
-                        one (a few minutes; later calls here return it) — say so before
-                        starting it — or `onboard_symbol` if the ticker is not covered.
-    To see which symbols have a CURRENT report — by the event that produced it, across
-    the universe, before anything is pulled — use `list_available_reports`.
-
-    Rate-limited to 500/hour. Requires auth (your MCP client attaches the OAuth bearer
-    automatically).
+    Open-ended or exploratory questions go to explore_data_catalogue; a full deep dive only on explicit request to generate_research_report. To see which symbols have a current report before pulling anything, use list_available_reports. 500/hour. Requires sign-in. The result carries a `guide` to the `stale` flag.
     """
     return _ok(await _send(
         ctx, "POST", "/get-cached-reports", json=symbols
@@ -301,6 +203,17 @@ async def get_latest_report(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="List Available Report Plans", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""
+    Returns {"plans": [{"symbol", "event_type", "planned_at" (when the plan was built), "queued_at" (the event it was built from), "fresh", "source" (redis = built within 3 days, s3 = older durable copy)}, ...]}, newest first.
+    fresh: false -> its own report may still be in progress (minutes); otherwise get_latest_report returns the older PDF flagged stale and generate_report_for_stock writes a new note in a few minutes. An event in the 12h cache with no plan here means the plan is still being built: check again in a minute.
+
+    PICKING THE MOST PERTINENT PLANS ("pull the most relevant reports today"): rank by the EVENT, not the plan.
+      a) FILTER on what published: list_realtime_events for the material types (transcript_update, 8k_release, ir_publication, eps_release / eps_update, financials_release) and the tape (biggest_mover, biggest_loser). A symbol on both lists is the strongest candidate.
+      b) ANALYZE the content: keep the events that change something (get_event_ontology says what each type means).
+      c) CONFIRM with intraday price action: detect_intraday_outlier_jumps (get_aftermarket_data after the close).
+      d) MATCH to plans: call this with event_types=[...], preferring `fresh: true`; `queued_at` should be the event you read.
+      e) PULL the few winners with get_latest_report, saying which are fresh or stale.
+""")
 async def list_available_reports(
     ctx: Context,
     event_types: Annotated[
@@ -316,73 +229,11 @@ async def list_available_reports(
                           "is a 422."),
     ] = None,
 ) -> ReportPlansResult:
-    """List the symbols with a report plan SAVED on or after `report_date` (default: TODAY) —
-    the real-time research get_latest_report can hand over right now, and whether each is
-    current or has a newer event since.
+    """The inventory of saved report plans: which symbols have real-time research that get_latest_report can hand over now, and whether each is current. A plan is saved when a material event publishes for a symbol (earnings, 8-K, 10-Q/10-K, IR deck, transcript) and nightly for company_update. It builds nothing.
 
-    A plan is saved the moment a material event publishes for a symbol (eps_update,
-    eps_release, 8k_release, financials_release, ir_publication, transcript_update) and
-    nightly for company_update. This tool is the INVENTORY of those plans — it does not
-    build or return a report. Returns `plans`, newest plan first:
-      {"plans": [{"symbol": "NVDA", "event_type": "eps_release",
-                  "planned_at": "<iso>",   # when the plan was built
-                  "queued_at": "<iso>",    # the report inputs (the event) it was built from
-                  "fresh": true,           # see below
-                  "source": "redis"}, ...]}  # redis = built within 3 days, s3 = older durable copy
-    `fresh` applies the SAME rule get_latest_report (/get-cached-reports) applies:
-      fresh: true  -> the report get_latest_report([ticker]) returns was written from
-                      this plan and reflects the latest event. These are the names to pull.
-      fresh: false -> a newer event landed after the plan. Its own report may still be in
-                      progress (minutes); otherwise get_latest_report returns the older PDF
-                      flagged stale, and generate_report_for_stock(ticker) writes a new
-                      note in a few minutes. Say so before the user waits on it.
-      not listed   -> no plan IN THE WINDOW. An empty result does not mean there is no
-                      research — it means nothing was planned in the window. Widen
-                      `report_date` before concluding a symbol has no plan; only then is
-                      a first generate_report_for_stock note (a few minutes) the answer
-                      (or `onboard_symbol` if the ticker is not covered).
+    Each plan carries `event_type`, `planned_at`, `queued_at` and `fresh` (true = the report get_latest_report returns is current; false = a newer event landed since). `report_date` (YYYY-MM-DD) defaults to TODAY and plans stay listed 7 days: an empty list means nothing was planned in the window, so widen `report_date` before concluding a symbol has no research. Filter with `event_types`.
 
-    TWO WAYS IN:
-      1) Event-first — list_realtime_events(event_type=...) shows what just published; call
-         this with event_types=[<that type>] to confirm which of those symbols have a plan
-         and which are fresh, then get_latest_report(symbols=[...]) for the ones the user
-         wants. (An event in the 12h cache with no plan here means the plan is still being
-         built — check again in a minute.)
-      2) Research-first — skip the events step: call this with no filter for every symbol
-         planned TODAY, grouped by the event that triggered it. Plans stay listed for 7
-         days, so pass report_date="YYYY-MM-DD" (e.g. 3 days back) when the user wants the
-         running inventory rather than today's, or when today's list comes back thin.
-
-    PICKING THE MOST PERTINENT PLANS ("pull the most relevant reports today", "what's worth
-    reading right now"): the list is an inventory, not a ranking — a nightly company_update
-    plan sits next to a transcript that just landed. Rank by the EVENT, not by the plan:
-      a) FILTER on what published — list_realtime_events for the material types
-         (transcript_update, 8k_release, ir_publication, eps_release / eps_update,
-         financials_release) and for the tape (biggest_mover, biggest_loser).
-         A symbol on BOTH lists — a filing or call AND a move — is
-         the strongest candidate.
-      b) ANALYZE the content — read the event payloads (what the 8-K discloses, what the
-         call said, what the deck guides to) and keep the ones that change something;
-         get_event_ontology(event_type=...) says what each type means.
-      c) CONFIRM with intraday price action — detect_intraday_outlier_jumps(tickers=[...])
-         (and get_aftermarket_data after the close) shows whether the market treated it
-         as significant; a print with no reaction ranks below a mover with a filing.
-      d) MATCH to plans — call this tool with event_types=[<the types from a>] and keep
-         the candidates that appear, preferring `fresh: true`; `queued_at` should be the
-         event you just read.
-      e) PULL the winners — get_latest_report(symbols=[...]) for the few that survived,
-         not the whole list: every one comes back in seconds, flagged fresh or stale.
-         Tell the user which is which, and offer generate_report_for_stock (a few minutes
-         each) only if they want to wait.
-
-    Not `get_latest_report`: that PULLS the reports for named tickers (each one's latest
-    document). This tool answers "for which symbols could
-    I get a fresh report?" — by event, across the universe — before anything is pulled. Not
-    `generate_research_report`: that is the broad, topical, or multi-company writeup;
-    the plans listed here are single-symbol, event-anchored reports.
-
-    Synchronous, cheap (500/hour). Requires auth (your MCP client attaches the OAuth
-    bearer automatically).
+    Use it between list_realtime_events (what just published) and get_latest_report (pull it), or alone for today's research. It is an inventory, not a ranking. Synchronous, 500/hour. Requires sign-in. The result carries a `guide` to picking the most pertinent plans.
     """
     body: dict[str, Any] = {}
     if event_types:
@@ -442,6 +293,10 @@ _TemplateType = Literal["add_on", "bespoke"]
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Draft PDF Template Previews", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
+@guide("""
+    The finished result is {"draft_id", "variants": [{"variant_id", "name", "rationale", "preview_urls": [...], "preview_pages"}], "expires_in_seconds", "next_step", "warnings"} (or {"error", "warnings"} when the draft failed). Show the user EVERY variant's preview images (inline where the client can, otherwise the links) with its name and rationale, side by side. `preview_urls` are time-limited presigned PNG links, one per page.
+    Read `warnings`: a treatment that "changed too much" was dropped, and an empty variant list means no usable adaptation survived: revise the template rather than retrying it unchanged. Add `break-inside: avoid` to a panel that must not split across pages. Later changes go through update_user_template.
+""")
 async def draft_user_template(
     ctx: Context,
     template: Annotated[
@@ -460,56 +315,11 @@ async def draft_user_template(
                           "document's block keys (e.g. \"technical\", \"financials\", \"ownership\"). Omit for bespoke."),
     ] = None,
 ) -> TemplateTask:
-    """Render preview images of a user's PDF template so they can approve it BY LOOKING, before anything is saved.
+    """Step 1 of 2 for the user's own PDF format: compiles their HTML page into a blueprint under several treatments and renders each as PNG previews of a specimen document (one of every content kind), so they approve it by looking. Nothing is stored: the draft lives 24 hours. Step 2 is save_user_template(draft_id, variant_id) with the variant the user chose; never save a treatment they have not seen.
 
-    THE POINT: a user wants their research in THEIR format — their masthead, colours,
-    layout, branding. A saved template is a BLUEPRINT: the author's stylesheet and
-    page chrome plus one markup pattern per content kind, which the backend applies
-    automatically to every PDF it renders for that user. A template is a visual
-    choice, so it is signed off by looking at rendered pages, never by describing
-    them. This is STEP 1 OF 2: it compiles the submitted HTML into a blueprint under
-    several treatments and renders each one as PNG previews of the platform's
-    SPECIMEN DOCUMENT — one of every content kind (title, lead, sections, bullets,
-    KPI cards, tables, charts, figure, source line, footnote). The user signs off on
-    how the design treats each kind of content, not on sample text. NOTHING IS
-    STORED — the draft lives in a 24-hour cache; `save_user_template` is step 2.
+    `template_type`: "add_on" restyles one block inside the standard report (previewed at its 360pt column width; wider content is clipped), "bespoke" drives the whole document. Rules (a 422 lists violations): HTML only, max 200 KB; full CSS works; images only as data: URIs; external stylesheets, fonts and scripts are stripped.
 
-    THE FLOW:
-      1. Author the HTML with the user (or take the page they hand you).
-      2. Call this, then poll `get_task_status(task_id)` until SUCCESS. Show the user
-         EVERY variant's `preview_urls` (render the images
-         inline where the client can; otherwise give the links) with its `name` and
-         `rationale`, side by side.
-      3. The user picks one -> `save_user_template(draft_id, variant_id)`. Never save
-         a treatment the user has not seen and approved. Later changes go through
-         `update_user_template`.
-
-    `template_type`:
-      - "add_on"  — the previews are rendered at the 360pt column width the block
-        will occupy inside a report — anything wider is clipped, not scaled — and
-        the treatments restyle it to sit inside the host document (its own page
-        background, masthead and disclaimer are stripped).
-      - "bespoke" — the template drives the whole document: page chrome, stylesheet
-        and the pattern for every content kind, previewed as full pages.
-
-    TEMPLATE RULES (violations come back as a 422 with `detail.errors`):
-      - Real CSS engine: grid, flexbox, gradients, absolute positioning all work.
-        Add `break-inside: avoid` to a panel that must not split across pages.
-      - Only `data:` URIs for images. External images, stylesheets and web fonts are
-        BLOCKED; <script>, <link> and similar are stripped.
-      - HTML only, max 200 KB; must parse as HTML.
-
-    Asynchronous: returns {"task_id", "status": "PENDING", "next_step"}. Poll
-    `get_task_status(task_id)`; the finished result is {"draft_id", "variants":
-    [{"variant_id", "name", "rationale", "preview_urls": [...], "preview_pages"}],
-    "expires_in_seconds", "next_step", "warnings"} (or {"error", "warnings"} when the
-    draft failed). `preview_urls` are time-limited presigned PNG links, one per page.
-    Read `warnings`: a treatment that "changed too much" was dropped, and an empty
-    variant list means no usable adaptation survived — revise the template rather
-    than retrying the same one.
-
-    Runs a model pass plus a render per treatment, so expect minutes. Requires auth
-    (your MCP client attaches the OAuth bearer automatically). Rate-limited 30/min.
+    Asynchronous (minutes): returns a task_id; poll get_task_status. 30/min. Requires sign-in. The result carries a `guide`.
     """
     if not (template or "").strip():
         raise ToolError("template is required — the HTML to preview.")
@@ -527,6 +337,9 @@ async def draft_user_template(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Save PDF Template", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
+@guide("""
+    The finished result is {"status": "SAVED", "template_type", "anchor", "bytes", "patterns": [content kinds the design styles], "tones": {positive | negative | neutral | accent: css class}, "warnings"}. Tell the user which content kinds their design styles. A warning "keeping the previously compiled blueprint" means the new compile was rejected and the previous blueprint stays in force (the markup itself is saved). Validation failures are a 422 with `detail.errors`. An add_on saved by the direct path still gets an unreviewed harmonise pass. When you compose a PDF yourself from Flexreport data, get_user_template returns the markup to lay it out in.
+""")
 async def save_user_template(
     ctx: Context,
     draft_id: Annotated[
@@ -551,44 +364,11 @@ async def save_user_template(
         Field(description="Direct path, add_on only (required there): the section it applies to, e.g. \"technical\"."),
     ] = None,
 ) -> TemplateTask:
-    """Save the user's PDF format — one template per account, applied automatically to every PDF the backend renders for them from now on.
+    """Step 2 of 2: save the user's PDF format, applied from then on to every report rendered for them (event-time reports get a copy in their template, which get_latest_report serves as `template: "user"`, as do scheduled reports).
 
-    STEP 2 OF 2 after `draft_user_template`. Two ways to call it:
+    Normal path: `draft_id` plus the `variant_id` the user chose from draft_user_template's previews; the exact treatment they saw is stored (404 = draft expired after 24h: draft again). Direct path, only when the user explicitly skips previews: `template` + `template_type` (+ `anchor` for an add_on); HTML only.
 
-    SIGNED-OFF (the normal path): pass `draft_id` and the `variant_id` the user chose
-    from the previews. The EXACT treatment they looked at is stored — no second
-    adaptation pass that could produce something they never saw. `template`,
-    `template_type` and `anchor` are taken from the draft and may be omitted. A 404
-    means the draft expired (24h) or the variant does not exist: draft again.
-
-    DIRECT (no previews): pass `template` + `template_type` (+ `anchor` for an
-    add_on) — only when the user explicitly wants to skip the previews. An add_on
-    saved this way still gets an unreviewed harmonise pass, so prefer the signed-off
-    path for anything visual. HTML only: markdown is rejected with a 422.
-
-    ONE TEMPLATE PER USER — this is an UPSERT: saving replaces whatever was saved
-    before, with no history. Call `get_user_template` first and confirm with the user
-    before overwriting an existing format. To change a saved format afterwards, use
-    `update_user_template` (any field, or none to recompile it as stored).
-
-    WHAT CHANGES AFTERWARDS: the backend lays out this user's reports in the saved
-    format — every event-time report gets a copy in their template (get_latest_report
-    serves it, `template: "user"`), as do scheduled reports. The template is a blueprint (stylesheet, page chrome, one
-    pattern per content kind) applied to the document's own content: nothing is
-    filled in by hand, and no other call changes. When you compose a PDF yourself
-    from Flexreport data, `get_user_template` returns the markup to lay it out in.
-
-    Asynchronous: returns {"task_id", "status": "PENDING", "next_step"}. Poll
-    `get_task_status(task_id)`; the finished result is {"status": "SAVED",
-    "template_type", "anchor", "bytes", "patterns": [content kinds the design styles],
-    "tones": {positive | negative | neutral | accent: css class}, "warnings"}. Tell
-    the user which content kinds their design styles. A warning "keeping the
-    previously compiled blueprint" means the new compile was rejected and the
-    previous blueprint stays in force; the markup itself is still saved. Validation
-    failures are a 422 with `detail.errors` listing each problem.
-
-    Requires auth (your MCP client attaches the OAuth bearer automatically).
-    Rate-limited 100/min.
+    One template per user: saving REPLACES the previous one with no history. Check get_user_template and confirm before overwriting; later changes go through update_user_template. Asynchronous: returns a task_id; poll get_task_status. 100/min. Requires sign-in. The result carries a `guide`.
     """
     if (draft_id is None) != (variant_id is None):
         raise ToolError("draft_id and variant_id go together — pass both (from draft_user_template) or neither.")

@@ -22,7 +22,8 @@ CMD ["python", "server.py"]
 FROM runtime AS test
 COPY requirements-dev.txt .
 RUN pip install --no-cache-dir -r requirements-dev.txt
-COPY pytest.ini ./
+# README.md: the directory-listing budget test counts it.
+COPY pytest.ini README.md ./
 COPY tests/ ./tests/
 CMD ["python", "-m", "pytest"]
 
