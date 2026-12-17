@@ -100,6 +100,32 @@ class _ClientMarker:
             _CLIENT.reset(token)
 
 
+# Lean tool list by default (Anthropic directory review, 2026-12: listing text plus the
+# tool list must fit in 250 KB). The default tools/list leaves out each tool's
+# outputSchema and pydantic's auto-generated "title" keys. Results are unchanged: the
+# schemas/ models still shape and validate every result, and structuredContent is still
+# sent (MCP allows it without an advertised schema). /mcp?schemas=full lists the full
+# schemas, for registries that score them (Smithery).
+def _strip_titles(schema: Any) -> Any:
+    """Drop the string "title" keys pydantic adds to every schema and property.
+
+    Keys under "properties" are property names, so a parameter called `title` is kept.
+    """
+    if isinstance(schema, list):
+        return [_strip_titles(v) for v in schema]
+    if not isinstance(schema, dict):
+        return schema
+    out = {}
+    for key, value in schema.items():
+        if key == "title" and isinstance(value, str):
+            continue
+        if key in ("properties", "$defs", "definitions") and isinstance(value, dict):
+            out[key] = {name: _strip_titles(sub) for name, sub in value.items()}
+        else:
+            out[key] = _strip_titles(value)
+    return out
+
+
 class FlexreportMCP(FastMCP):
     """FastMCP that serves the ChatGPT plugin's reduced tool set and instructions when asked to."""
 
@@ -120,17 +146,25 @@ class FlexreportMCP(FastMCP):
         app.add_middleware(_ClientMarker)
         return app
 
-    def _is_chatgpt(self) -> bool:
+    def _query_param(self, name: str) -> str:
         try:
             request = self._mcp_server.request_context.request
         except LookupError:  # outside a request (e.g. startup, tests)
-            return False
-        return request is not None and request.query_params.get("client") == "chatgpt"
+            return ""
+        return request.query_params.get(name, "") if request is not None else ""
+
+    def _is_chatgpt(self) -> bool:
+        return self._query_param("client") == "chatgpt"
 
     async def list_tools(self):
         tools = await super().list_tools()
         if self._is_chatgpt():
             tools = [t for t in tools if t.name not in CHATGPT_HIDDEN_TOOLS]
+        if self._query_param("schemas") != "full":
+            tools = [
+                t.model_copy(update={"outputSchema": None, "inputSchema": _strip_titles(t.inputSchema)})
+                for t in tools
+            ]
         return tools
 
     async def call_tool(self, name: str, arguments: dict[str, Any]):
