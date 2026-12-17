@@ -12,7 +12,8 @@ on:
       - master
     paths-ignore: # nothing the image contains, so no redeploy
       - "docs/**"
-      - "**.md"
+      - "*.md"
+      - "openai-plugin/**"
   pull_request: # no paths-ignore: a required check must always report
     branches:
       - master
