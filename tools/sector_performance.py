@@ -15,6 +15,7 @@ from schemas.sector_performance import (
     EarningsCallThemesResult,
     SectorBetaResult,
     SectorEstimateGrowthResult,
+    SectorEstimateRevisionsResult,
     SectorPricePerformanceResult,
     SectorRatingActionsResult,
     SectorRealizedVolatilityResult,
@@ -495,7 +496,8 @@ async def get_sector_estimate_growth(
       figures for comparisons.
 
     FLOW: pair with get_sector_rating_actions (are analysts upgrading where growth is
-    expected?) and get_sector_valuation (is the growth already priced in?).
+    expected?), get_sector_valuation (is the growth already priced in?) and
+    get_sector_estimate_revisions (is that growth being revised up or down this week?).
 
     An empty result is a valid answer, not an error: `note` is set only then. A 422 means a
     filter failed validation. A 401 means the sign-in expired (your MCP client re-runs
@@ -511,3 +513,78 @@ async def get_sector_estimate_growth(
     )
     note = _empty_note("sector estimate growth rows", body) if not rows else None
     return SectorEstimateGrowthResult(filters=body, count=len(rows), rows=rows, note=note)
+
+
+@mcp.tool(annotations=ToolAnnotations(title="Get Sector Estimate Revisions", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+async def get_sector_estimate_revisions(
+    ctx: Context,
+    sectors: SectorsFilter = None,
+    sp_index: SpIndexFilter = None,
+    marketcap_types: Annotated[
+        Optional[list[MarketCapType]],
+        Field(description="Only these market-cap buckets, e.g. [\"Large-cap\", \"Mega-cap\"]. Omit for all five."),
+    ] = None,
+    countries: Annotated[
+        Optional[list[Annotated[str, Field(pattern=_COUNTRY_PATTERN)]]],
+        Field(description="Only companies in these countries, as 2-letter ISO codes, e.g. [\"US\"]. Omit for all."),
+    ] = None,
+    group_by: Annotated[
+        str,
+        Field(description="sector = one row per sector; industry = one row per sector and industry"),
+    ] = "sector",
+    top_contributors: Annotated[
+        int,
+        Field(description="Companies per row with the largest net income estimate change", ge=0, le=10),
+    ] = 3,
+) -> SectorEstimateRevisionsResult:
+    """How analysts revised each sector's next-quarter consensus over the past week. Use it for questions like "which sectors are analysts revising up?", "are Energy estimates being cut?" or "how did Tech's expected earnings change this week?".
+
+    Every filter is optional; filters given together are ANDed. sp_index=true covers only
+    S&P 500 members, false only companies outside the S&P 500, and leaving it out covers
+    both. Unset filters are left out of the request; group_by and top_contributors are
+    always sent.
+
+    Returns {"filters", "count", "rows", "note"}, one row per sector (per sector and
+    industry with group_by="industry"), ordered by sector[, industry]. A row is {sector,
+    industry, window_start, as_of, n_symbols, n_up, n_down, n_unchanged, breadth_pct,
+    median_eps_revision_pct, median_eps_yoy_growth_1w_ago_pct, median_eps_yoy_growth_now_pct,
+    n_usd_symbols, net_income_1w_ago_usd, net_income_now_usd, net_income_change_pct,
+    revenue_1w_ago_usd, revenue_now_usd, revenue_change_pct, net_income_yoy_growth_1w_ago_pct,
+    net_income_yoy_growth_now_pct, net_income_yoy_growth_change_pp,
+    revenue_yoy_growth_1w_ago_pct, revenue_yoy_growth_now_pct, revenue_yoy_growth_change_pp,
+    top_contributors, n_suspect, suspect}. Any field can be null.
+    - Every *_pct field is a PERCENT (12.5 = 12.5%); every *_pp field is in PERCENTAGE
+      POINTS. Do not multiply by 100.
+    - breadth_pct = (n_up - n_down) / n_symbols: how many companies were revised up vs down.
+    - The *_usd totals are summed USD consensus for US companies reporting in USD
+      (n_usd_symbols) and are dominated by the largest names. Read them WITH breadth_pct and
+      top_contributors: a big total move with flat breadth is one company.
+    - top_contributors lists the companies with the largest net income estimate change
+      {symbol, industry, fiscal_date, net_income_1w_ago, net_income_now, net_income_change,
+      eps_1w_ago, eps_now, eps_revision_pct}.
+    - Companies in suspect had an apparent data basis change and are left out of every
+      figure (n_suspect counts them).
+    - Data is captured weekly on Sundays, so the result is empty until a week of history
+      exists (first data after 2026-12-20), and a revision shows up the Sunday after it
+      happens.
+
+    FLOW: get_sector_estimate_growth for the growth level itself;
+    get_analyst_estimate_revisions to drill into a top contributor; get_sector_rating_actions
+    for the rating changes behind it.
+
+    An empty result is a valid answer, not an error: `note` is set only then. A 422 means a
+    filter failed validation. A 401 means the sign-in expired (your MCP client re-runs
+    OAuth). A 429 means the rate limit or the plan quota was hit. Requires auth (your MCP
+    client attaches the OAuth bearer automatically); counts toward plan quota.
+    """
+    body = _valuation_body(sectors, sp_index, marketcap_types, countries)
+    body["group_by"] = group_by
+    body["top_contributors"] = top_contributors
+    rows = _sector_rows(
+        await _send(ctx, "POST", "/sector-estimate-revisions", json=body),
+        "/sector-estimate-revisions",
+        "check sectors and marketcap_types (exact enum values), countries (2-letter ISO codes), "
+        "sp_index (a boolean), group_by (\"sector\" or \"industry\") and top_contributors (0-10).",
+    )
+    note = _empty_note("sector estimate revision rows", body) if not rows else None
+    return SectorEstimateRevisionsResult(filters=body, count=len(rows), rows=rows, note=note)
