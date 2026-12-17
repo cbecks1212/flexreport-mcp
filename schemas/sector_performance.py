@@ -231,3 +231,59 @@ class SectorEstimateGrowthResult(BaseModel):
     count: int = Field(description="Rows returned, one per sector.")
     rows: list[SectorEstimateGrowthRow]
     note: Optional[str] = Field(None, description="Set only when no rows came back: an empty result is a valid answer.")
+
+
+_USD_TOTAL = ("Summed next-quarter {item} consensus {when}, in USD, over US companies reporting in USD (n_usd_symbols). "
+              "Dominated by the largest names: read with breadth_pct and top_contributors.")
+_USD_YOY = ("Expected YoY growth of the summed next-quarter {item} consensus {when}, in PERCENT (12.5 = 12.5%), "
+            "over the n_usd_symbols companies.")
+
+
+class SectorEstimateRevisionsRow(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    sector: Optional[str] = None
+    industry: Optional[str] = Field(None, description="Set only with group_by=industry.")
+    window_start: Optional[str] = Field(None, description="The weekly capture the revision is measured from (about a week before as_of).")
+    as_of: Optional[str] = Field(None, description="The weekly capture the revision is measured to.")
+    n_symbols: Optional[int] = Field(None, description="Companies behind the row (suspect companies excluded).")
+    n_up: Optional[int] = Field(None, description="Companies whose next-quarter EPS consensus was revised up over the week.")
+    n_down: Optional[int] = Field(None, description="Companies whose next-quarter EPS consensus was revised down over the week.")
+    n_unchanged: Optional[int] = Field(None, description="Companies whose next-quarter EPS consensus did not change.")
+    breadth_pct: Optional[float] = Field(None, description="(n_up - n_down) / n_symbols, in PERCENT (25 = 25%).")
+    median_eps_revision_pct: Optional[float] = Field(None, description="Median company's week-over-week change in next-quarter EPS consensus, "
+                                                                       "in PERCENT.")
+    median_eps_yoy_growth_1w_ago_pct: Optional[float] = Field(None, description="Median company's expected next-quarter EPS growth vs the "
+                                                                                "same quarter a year earlier, a week ago, in PERCENT.")
+    median_eps_yoy_growth_now_pct: Optional[float] = Field(None, description="Median company's expected next-quarter EPS growth vs the same "
+                                                                             "quarter a year earlier, now, in PERCENT.")
+    n_usd_symbols: Optional[int] = Field(None, description="US companies reporting in USD that the *_usd totals and their growth figures cover.")
+    net_income_1w_ago_usd: Optional[float] = Field(None, description=_USD_TOTAL.format(item="net income", when="a week ago"))
+    net_income_now_usd: Optional[float] = Field(None, description=_USD_TOTAL.format(item="net income", when="now"))
+    net_income_change_pct: Optional[float] = Field(None, description="Change in the net income total over the week, in PERCENT.")
+    revenue_1w_ago_usd: Optional[float] = Field(None, description=_USD_TOTAL.format(item="revenue", when="a week ago"))
+    revenue_now_usd: Optional[float] = Field(None, description=_USD_TOTAL.format(item="revenue", when="now"))
+    revenue_change_pct: Optional[float] = Field(None, description="Change in the revenue total over the week, in PERCENT.")
+    net_income_yoy_growth_1w_ago_pct: Optional[float] = Field(None, description=_USD_YOY.format(item="net income", when="a week ago"))
+    net_income_yoy_growth_now_pct: Optional[float] = Field(None, description=_USD_YOY.format(item="net income", when="now"))
+    net_income_yoy_growth_change_pp: Optional[float] = Field(None, description="Change in expected net income YoY growth over the week, in "
+                                                                               "PERCENTAGE POINTS.")
+    revenue_yoy_growth_1w_ago_pct: Optional[float] = Field(None, description=_USD_YOY.format(item="revenue", when="a week ago"))
+    revenue_yoy_growth_now_pct: Optional[float] = Field(None, description=_USD_YOY.format(item="revenue", when="now"))
+    revenue_yoy_growth_change_pp: Optional[float] = Field(None, description="Change in expected revenue YoY growth over the week, in "
+                                                                            "PERCENTAGE POINTS.")
+    top_contributors: Optional[list[dict[str, Any]]] = Field(None, description="Companies with the largest net income estimate change: "
+                                                                               "{symbol, industry, fiscal_date, net_income_1w_ago, net_income_now, "
+                                                                               "net_income_change, eps_1w_ago, eps_now, eps_revision_pct}.")
+    n_suspect: Optional[int] = Field(None, description="Companies left out of every figure because of an apparent data basis change.")
+    suspect: Optional[list[dict[str, Any]]] = Field(None, description="The left-out companies: {symbol, fiscal_date, eps_1w_ago, eps_now, "
+                                                                      "revenue_1w_ago, revenue_now}.")
+
+
+class SectorEstimateRevisionsResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    filters: dict[str, Any] = Field(description="The request body sent to the backend (unset filters omitted).")
+    count: int = Field(description="Rows returned, one per sector (or per sector and industry with group_by=industry).")
+    rows: list[SectorEstimateRevisionsRow]
+    note: Optional[str] = Field(None, description="Set only when no rows came back: an empty result is a valid answer.")
