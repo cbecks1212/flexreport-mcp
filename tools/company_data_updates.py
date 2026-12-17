@@ -12,6 +12,7 @@ from pydantic import Field
 
 from core import mcp, _send, _ok, _error_text, _is_error, _is_quota
 from schemas.company_data_updates import (
+    AnalystEstimateRevisionsResult,
     AnalystEstimatesResult,
     EarningsHistoryResult,
     InsiderActivitySummaryResult,
@@ -139,8 +140,7 @@ async def get_analyst_estimates(
       (0.05 = +5%).
     - eps/revenue low and high are null when est_range_is_modeled: the vendor's band there
       is synthetic.
-    - There is no estimate revision history: an ended quarter shows only the final
-      pre-report consensus.
+    - For how the consensus has been revised over time, use get_analyst_estimate_revisions.
     - A just-ended quarter can be period_ended=true before it is reported.
 
     An unknown symbol returns no rows (never a 404): `note` is set only then. A 422 means a
@@ -157,6 +157,58 @@ async def get_analyst_estimates(
     if not rows:
         note = f"No analyst estimates on file for {symbol}: it may have no analyst coverage. {_not_covered(symbol)}"
     return AnalystEstimatesResult(symbol=symbol, limit=limit, count=len(rows), rows=rows, note=note)
+
+
+@mcp.tool(annotations=ToolAnnotations(title="Get Analyst Estimate Revisions", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+async def get_analyst_estimate_revisions(
+    ctx: Context,
+    symbol: Symbol,
+    period: Annotated[str, Field(description="quarter = fiscal quarters, annual = fiscal years.")] = "quarter",
+    periods: Annotated[int, Field(description="Upcoming fiscal periods, nearest first (1-8, default 4).", ge=1, le=8)] = 4,
+    line_items: Annotated[
+        Optional[list[str]],
+        Field(description="Consensus figures to return, as the API names them, e.g. epsAvg, revenueAvg, "
+                          "numAnalystsEps (the default when omitted). A 422 lists the valid names."),
+    ] = None,
+) -> AnalystEstimateRevisionsResult:
+    """How one company's analyst consensus for its upcoming fiscal periods has moved, per figure: the current value, the value 4 and 13 weeks ago with the % change, how many revisions were seen and the dated history of every value. Use it for "are analysts raising or cutting X's estimates?", "how has AAPL's EPS consensus moved?" or estimate momentum around earnings.
+
+    FLOW: get_analyst_estimates for the full current consensus; get_analyst_rating_actions
+    for the rating changes behind a revision.
+
+    Returns {"symbol", "period", "periods", "count", "rows", "note"}, ordered by period_end,
+    then line_item. A row is {symbol, period_end, line_item, current_value, value_4w_ago,
+    change_4w_pct, value_13w_ago, change_13w_pct, revisions, last_changed_at, history}; any
+    field may be null.
+    - change_4w_pct and change_13w_pct are PERCENTS (2.04 = +2.04%), not fractions.
+    - revisions counts the changes seen; history is [{as_of, value}], oldest first.
+    - History starts 2026-12-13 and is captured weekly (Sundays), so 4- and 13-week values
+      are null until that much history exists, and a change shows up the week after it
+      happens.
+
+    An unknown symbol returns no rows (never a 404): `note` is set only then. A 422 means a
+    bad symbol, period, periods or line item name. A 401 means the sign-in expired (your MCP
+    client re-runs OAuth). Requires auth (your MCP client attaches the OAuth bearer
+    automatically). Rate-limited 100/min per user; counts toward plan quota.
+    """
+    symbol = symbol.strip().upper()
+    body: dict[str, Any] = {"symbol": symbol}
+    if period is not None:
+        body["period"] = period
+    if periods is not None:
+        body["periods"] = periods
+    if line_items:
+        body["line_items"] = line_items
+    rows = _list(
+        await _send(ctx, "POST", "/analyst-estimate-revisions", json=body),
+        "/analyst-estimate-revisions", _SYMBOL_HINT,
+    )
+    note = None
+    if not rows:
+        note = (f"No analyst estimate revisions on file for {symbol}: it may have no analyst coverage. "
+                f"{_not_covered(symbol)}")
+    return AnalystEstimateRevisionsResult(symbol=symbol, period=period, periods=periods, count=len(rows),
+                                          rows=rows, note=note)
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Analyst Rating Actions", readOnlyHint=True, destructiveHint=False, openWorldHint=False))

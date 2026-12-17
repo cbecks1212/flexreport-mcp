@@ -87,6 +87,42 @@ class AnalystEstimatesResult(BaseModel):
     note: Optional[str] = Field(None, description="Set only when no rows came back: what an empty result can mean.")
 
 
+# ── get_analyst_estimate_revisions ───────────────────────────────────────────
+
+class EstimateRevisionPoint(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    as_of: str = Field(description="Capture date (YYYY-MM-DD): weekly, on Sundays.")
+    value: float = Field(description="The consensus value as of that date.")
+
+
+class EstimateRevisionRow(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    symbol: Optional[str] = None
+    period_end: Optional[str] = Field(None, description="Fiscal period end (YYYY-MM-DD).")
+    line_item: Optional[str] = Field(None, description="The consensus figure, as the API names it (e.g. epsAvg).")
+    current_value: Optional[Number] = Field(None, description="The latest captured consensus value.")
+    value_4w_ago: Optional[Number] = Field(None, description="Null until 4 weeks of history exist.")
+    change_4w_pct: Optional[Number] = Field(None, description="A PERCENT: 2.04 = +2.04% vs 4 weeks ago.")
+    value_13w_ago: Optional[Number] = Field(None, description="Null until 13 weeks of history exist.")
+    change_13w_pct: Optional[Number] = Field(None, description="A PERCENT: 2.04 = +2.04% vs 13 weeks ago.")
+    revisions: Optional[int] = Field(None, description="How many changes in the value were seen.")
+    last_changed_at: Optional[str] = Field(None, description="Capture date of the latest change.")
+    history: Optional[list[EstimateRevisionPoint]] = Field(None, description="Every captured value, oldest first.")
+
+
+class AnalystEstimateRevisionsResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    symbol: str
+    period: str = Field(description="quarter | annual.")
+    periods: int = Field(description="Upcoming fiscal periods requested, nearest first.")
+    count: int = Field(description="Rows returned, one per period and line item.")
+    rows: list[EstimateRevisionRow] = Field(description="Ordered by period_end, then line_item.")
+    note: Optional[str] = Field(None, description="Set only when no rows came back: what an empty result can mean.")
+
+
 # ── get_analyst_rating_actions ───────────────────────────────────────────────
 
 class RatingActionRow(BaseModel):
