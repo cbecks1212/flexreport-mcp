@@ -119,6 +119,29 @@ class SectorBetaResult(BaseModel):
     note: Optional[str] = Field(None, description="Set only when no rows came back: an empty result is a valid answer.")
 
 
+class SectorRealizedVolatilityRow(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    date: Optional[str] = None
+    sector: Optional[str] = None
+    sp_index: Optional[bool] = Field(None, description="True = S&P 500 members, false = companies outside the S&P 500.")
+    marketcap_type: Optional[str] = Field(None, description="The market-cap bucket; can be null.")
+    n_symbols: Optional[int] = Field(None, description="Companies behind the medians. A low count makes the row noisy.")
+    median_realized_daily_volatility: Optional[float] = Field(None, description="Median standard deviation of daily log returns over the "
+                                                                                "last 30 trading days, as a DECIMAL, NOT a percent: 0.02 = 2%.")
+    median_realized_volatility_30d: Optional[float] = Field(None, description="Median 30-day realized volatility, annualised (daily x sqrt(252)), "
+                                                                              "as a DECIMAL, NOT a percent: 0.35 = 35%.")
+
+
+class SectorRealizedVolatilityResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    filters: dict[str, Any] = Field(description="The request body sent to the backend (unset filters omitted).")
+    count: int = Field(description="Rows returned, one per (date, sector, sp_index, marketcap_type).")
+    rows: list[SectorRealizedVolatilityRow]
+    note: Optional[str] = Field(None, description="Set only when no rows came back: an empty result is a valid answer.")
+
+
 class SectorRatingActionsRow(BaseModel):
     model_config = ConfigDict(extra="allow")
 
