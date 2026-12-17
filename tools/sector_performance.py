@@ -17,6 +17,7 @@ from schemas.sector_performance import (
     SectorEstimateGrowthResult,
     SectorPricePerformanceResult,
     SectorRatingActionsResult,
+    SectorRealizedVolatilityResult,
     SectorValuationResult,
     SectorVolumePerformanceResult,
 )
@@ -284,6 +285,68 @@ async def get_sector_beta(
     )
     note = _empty_note("sector beta rows", body) if not rows else None
     return SectorBetaResult(filters=body, count=len(rows), rows=rows, note=note)
+
+
+@mcp.tool(annotations=ToolAnnotations(title="Get Sector Realized Volatility", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+async def get_sector_realized_volatility(
+    ctx: Context,
+    sectors: SectorsFilter = None,
+    sp_index: SpIndexFilter = None,
+    marketcap_types: Annotated[
+        Optional[list[MarketCapType]],
+        Field(description="Only these market-cap buckets (the allowed values). Omit for all."),
+    ] = None,
+    days: Annotated[
+        int,
+        Field(description="Look-back window in calendar days, ending today (1-365, default 30). One row per combination "
+                          "per trading day, so narrow the filters for long windows.", ge=1, le=365),
+    ] = 30,
+) -> SectorRealizedVolatilityResult:
+    """The daily series of median 30-day realized volatility (the standard deviation of a company's last 30 daily log returns, annualised) by sector, S&P 500 membership and market-cap bucket. Use it for "which sectors are most volatile right now?", "is Tech volatility rising?" or "how volatile are small caps vs large caps?".
+
+    Every filter is optional; filters given together are ANDed. sp_index=true covers only
+    S&P 500 members, false only companies outside the S&P 500, and leaving it out covers
+    both. Unset filters are left out of the request; `days` is always sent.
+
+    Returns {"filters", "count", "rows", "note"}, one row per (date, sector, sp_index,
+    marketcap_type) per trading day, ordered by date. A row is {date, sector, sp_index,
+    marketcap_type, n_symbols, median_realized_daily_volatility,
+    median_realized_volatility_30d}.
+    - Both volatilities are DECIMALS, NOT percents: 0.35 = 35%. Multiply by 100 before
+      showing a %.
+    - median_realized_volatility_30d is annualised (daily x sqrt(252));
+      median_realized_daily_volatility is the un-annualised daily figure.
+    - n_symbols is the number of companies behind the medians. A thin group (low
+      n_symbols, e.g. the largest-cap bucket) is noisy; do not read much into its moves.
+    - Do not average the medians into one sector figure; a median of medians is not the
+      sector's median.
+    - Every sector over 30 days is ~1,700 rows, so narrow the filters for long windows.
+
+    Limits: US common stocks only (the same universe as get_sector_beta). Any field can be
+    null.
+
+    FLOW: it is the realized-risk counterpart to get_sector_beta (market sensitivity).
+
+    An empty result is a valid answer, not an error: `note` is set only then. A 422 means a
+    filter failed validation. A 401 means the sign-in expired (your MCP client re-runs
+    OAuth). A 429 means the rate limit or the plan quota was hit. Requires auth (your MCP
+    client attaches the OAuth bearer automatically); counts toward plan quota.
+    """
+    body: dict[str, Any] = {}
+    if sectors:
+        body["sectors"] = list(dict.fromkeys(sectors))
+    if sp_index is not None:  # False is a real filter (outside the S&P 500), so test for None
+        body["sp_index"] = sp_index
+    if marketcap_types:
+        body["marketcap_types"] = list(dict.fromkeys(marketcap_types))
+    body["days"] = days
+    rows = _sector_rows(
+        await _send(ctx, "POST", "/sector-realized-volatility", json=body),
+        "/sector-realized-volatility",
+        "check sectors and marketcap_types (exact enum values), sp_index (a boolean) and days (1-365).",
+    )
+    note = _empty_note("sector realized volatility rows", body) if not rows else None
+    return SectorRealizedVolatilityResult(filters=body, count=len(rows), rows=rows, note=note)
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Sector Rating Actions", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
