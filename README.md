@@ -217,7 +217,7 @@ tools/
   institutional_ownership.py  13F position changes, ownership by manager type, portfolio allocation
   sector_performance.py       sector price returns (median / market-cap-weighted), sector share volume by market-cap bucket, sector TTM valuation quartiles, sector analyst rating actions, sector forward consensus growth
   macro.py                    FRED macro signals and derived regimes by pillar, FRED series lookup and history
-  company_data_updates.py     earnings history, analyst estimates, rating actions / summary, insider transactions / activity
+  company_data_updates.py     earnings history, analyst estimates, rating actions / summary, Flexreport rating changes, insider transactions / activity
   data_feeds.py          download_dataset (versioned daily feed files), user datasets (draft / save / list / delete)
   strategies.py          portfolio optimization, stock picks, strategy track records
   scheduling.py          schedule / list / delete scheduled tasks

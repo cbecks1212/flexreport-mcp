@@ -15,6 +15,7 @@ from schemas.company_data_updates import (
     AnalystEstimateRevisionsResult,
     AnalystEstimatesResult,
     EarningsHistoryResult,
+    FlexreportRatingChangesResult,
     InsiderActivitySummaryResult,
     InsiderTransactionsResult,
     RatingActionsResult,
@@ -243,6 +244,62 @@ async def get_analyst_rating_actions(
     if not rows:
         note = f"No analyst rating actions on file for {symbol}: it may have no analyst coverage. {_not_covered(symbol)}"
     return RatingActionsResult(symbol=symbol, count=len(rows), rows=rows, note=note)
+
+
+@mcp.tool(annotations=ToolAnnotations(title="Get Flexreport Rating Changes", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+async def get_flexreport_rating_changes(
+    ctx: Context,
+    symbol: Annotated[
+        Optional[str],
+        Field(description="Ticker, e.g. \"CSCO\". Omit for every covered symbol.", pattern=_TICKER_PATTERN),
+    ] = None,
+    change: Annotated[
+        Optional[Literal["UPGRADE", "DOWNGRADE"]],
+        Field(description="Only upgrades or only downgrades. Omit for both."),
+    ] = None,
+    days: Annotated[int, Field(description="Look-back window in days (1-365, default 30).", ge=1, le=365)] = 30,
+    limit: Annotated[int, Field(description="Rows to return (1-200, default 50).", ge=1, le=200)] = 50,
+) -> FlexreportRatingChangesResult:
+    """Flexreport's OWN rating upgrades and downgrades — BUY / HOLD / SELL from Flexreport's rating engine, NOT sell-side analysts — one row per symbol (its latest change), newest first. The direct read for "what did Flexreport upgrade?", "your rating changes", "has Flexreport downgraded X?".
+
+    For Wall Street analyst actions (firm by firm) use get_analyst_rating_actions instead.
+
+    FLOW: get_company_snapshot for the current thesis behind a rating; situate(symbols=[...])
+    for the events that may have driven the change.
+
+    Returns {"symbol", "change", "days", "limit", "count", "rows", "note"}, newest first. A
+    row is {symbol, flexreport_change, prev_rec, current_rec, conviction_level,
+    opinionated_view, prev_snapshot, current_snapshot}.
+    - flexreport_change is "UPGRADE" or "DOWNGRADE".
+    - Only each symbol's LATEST change in the window is returned, not its full history.
+
+    An empty result means no Flexreport rating changes in the window (or an unknown symbol,
+    never a 404): `note` is set only then. A 422 means a bad symbol, change, days or limit.
+    A 401 means the sign-in expired (your MCP client re-runs OAuth). Requires auth (your MCP
+    client attaches the OAuth bearer automatically). Rate-limited 100/min per user; counts
+    toward plan quota.
+    """
+    body: dict[str, Any] = {"days": days, "limit": limit}
+    if symbol:
+        symbol = symbol.strip().upper()
+        body["symbol"] = symbol
+    else:
+        symbol = None
+    if change:
+        body["change"] = change
+    rows = _list(
+        await _send(ctx, "POST", "/flexreport-rating-changes", json=body),
+        "/flexreport-rating-changes",
+        "check symbol (letters and digits, \".\" or \"-\" for share classes), change (UPGRADE or DOWNGRADE), "
+        "days (1-365) and limit (1-200).",
+    )
+    note = None
+    if not rows:
+        what = {"UPGRADE": "upgrades", "DOWNGRADE": "downgrades"}.get(change or "", "rating changes")
+        note = f"No Flexreport {what}{f' for {symbol}' if symbol else ''} in the last {days} days. Widen days (up to 365)"
+        note += f" or drop change. {_not_covered(symbol)}" if symbol else " or drop change."
+    return FlexreportRatingChangesResult(symbol=symbol, change=change, days=days, limit=limit, count=len(rows),
+                                         rows=rows, note=note)
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Analyst Rating Summary", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
