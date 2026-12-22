@@ -174,6 +174,32 @@ class FlexreportRatingChangesResult(BaseModel):
     note: Optional[str] = Field(None, description="Set only when no rows came back: what an empty result can mean.")
 
 
+# ── get_flexreport_rating_history ────────────────────────────────────────────
+
+class FlexreportRatingHistoryRow(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    symbol: Optional[str] = None
+    rating_date: Optional[str] = Field(None, description="The day of the rating (YYYY-MM-DD); one rating per symbol per day.")
+    recommendation: Optional[str] = Field(None, description="Flexreport's rating that day (BUY / HOLD / SELL).")
+    prev_rating: Optional[str] = Field(None, description="Flexreport's rating before this one (BUY / HOLD / SELL).")
+    change: Optional[str] = Field(None, description="UPGRADE | DOWNGRADE when the rating changed that day.")
+    conviction_level: Optional[Any] = Field(None, description="Flexreport's conviction in the rating.")
+    opinionated_view: Optional[Any] = Field(None, description="Flexreport's view behind the rating.")
+
+
+class FlexreportRatingHistoryResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    symbols: list[str] = Field(description="The symbols requested.")
+    days: int = Field(description="Look-back window in days.")
+    changes_only: bool = Field(description="True = only upgrades and downgrades were requested.")
+    limit: int = Field(description="Maximum rows requested, across ALL symbols.")
+    count: int = Field(description="Rows returned, across all symbols.")
+    rows: list[FlexreportRatingHistoryRow] = Field(description="Ordered by symbol, then newest first.")
+    note: Optional[str] = Field(None, description="Set only when no rows came back: what an empty result can mean.")
+
+
 # ── get_analyst_rating_summary ───────────────────────────────────────────────
 
 class RatingAnalysis(BaseModel):
