@@ -10,7 +10,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from core import mcp, _send, _ok, _error_text, _is_error, _is_quota
+from core import _error_text, _is_error, _is_quota, _ok, _send, guide, mcp
 from schemas.company_data_updates import (
     AnalystEstimateRevisionsResult,
     AnalystEstimatesResult,
@@ -68,6 +68,17 @@ def _not_covered(symbol: str) -> str:
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Earnings History", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""Returns {"symbol", "limit", "count", "rows", "note"}, newest first. A row is {symbol,
+date, status, timing, fiscal_year, fiscal_period, period_ending, eps_actual,
+eps_estimated, eps_surprise, revenue_actual, revenue_estimated, revenue_surprise,
+beat_flag, eps_yoy_change}.
+- status is "upcoming" (the next scheduled report: actuals and surprises are null) or
+  "reported". timing is "before_open", "after_close" or null.
+- eps_surprise, revenue_surprise and eps_yoy_change are FRACTIONS (0.05 = +5%), not
+  percents: multiply by 100 before showing a %.
+- beat_flag is "beat", "miss" or "in_line".
+- EPS is the adjusted (street) figure the estimate is made on, NOT the GAAP EPS in
+  company_financials. Never compare eps_actual with company_financials' EPS.""")
 async def get_earnings_history(
     ctx: Context,
     symbol: Symbol,
@@ -77,29 +88,7 @@ async def get_earnings_history(
                           "added on top, so up to limit + 1 rows come back.", ge=1, le=20),
     ] = 8,
 ) -> EarningsHistoryResult:
-    """One company's quarterly earnings reports — EPS and revenue actual vs estimate, surprise, beat/miss, EPS YoY — newest first, with the next scheduled report on top. The direct read for "did X beat last quarter", "X's beat/miss record", "when does X report next".
-
-    FLOW: pair with get_analyst_estimates for the forward consensus, company_financials for
-    the statements. get_earnings_season_cohort is the cross-company view of the current
-    season; predict_earnings_move sizes the next reaction.
-
-    Returns {"symbol", "limit", "count", "rows", "note"}, newest first. A row is {symbol,
-    date, status, timing, fiscal_year, fiscal_period, period_ending, eps_actual,
-    eps_estimated, eps_surprise, revenue_actual, revenue_estimated, revenue_surprise,
-    beat_flag, eps_yoy_change}.
-    - status is "upcoming" (the next scheduled report: actuals and surprises are null) or
-      "reported". timing is "before_open", "after_close" or null.
-    - eps_surprise, revenue_surprise and eps_yoy_change are FRACTIONS (0.05 = +5%), not
-      percents: multiply by 100 before showing a %.
-    - beat_flag is "beat", "miss" or "in_line".
-    - EPS is the adjusted (street) figure the estimate is made on, NOT the GAAP EPS in
-      company_financials. Never compare eps_actual with company_financials' EPS.
-
-    An unknown symbol returns no rows (never a 404): `note` is set only then. A 422 means a
-    bad symbol or limit. A 401 means the sign-in expired (your MCP client re-runs OAuth).
-    Requires auth (your MCP client attaches the OAuth bearer automatically). Rate-limited
-    100/min per user; counts toward plan quota.
-    """
+    """Past earnings results against estimates for one company, and its next report date."""
     symbol = symbol.strip().upper()
     rows = _list(
         await _send(ctx, "POST", "/earnings-history", json={"symbol": symbol, "limit": limit}),
@@ -112,43 +101,32 @@ async def get_earnings_history(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Analyst Estimates", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""Returns {"symbol", "limit", "count", "rows", "note"}, newest period first. A row is
+{symbol, period_end, period_ended, eps_avg, eps_low, eps_high, revenue_avg, revenue_low,
+revenue_high, ebitda_avg, net_income_avg, num_analysts_eps, num_analysts_revenue,
+eps_yoy_growth, revenue_yoy_growth, est_range_is_modeled}.
+
+READING THE NUMBERS:
+- Actual vs estimate is worked out by the agent: line an ended quarter up with
+  company_financials by period_end to the NEAREST date (they can differ by a day, e.g.
+  2025-10-24 vs 2025-10-25), or use get_earnings_history for EPS/revenue surprise.
+- EPS here is adjusted; EDGAR EPS in company_financials is GAAP, so comparing the two
+  directly misreads a beat as a miss (CSCO: 0.85 GAAP vs 1.03 consensus).
+- Growth columns are consensus vs the year-ago quarter's consensus, as FRACTIONS
+  (0.05 = +5%).
+- eps/revenue low and high are null when est_range_is_modeled: the vendor's band there
+  is synthetic.
+- For how the consensus has been revised over time, use get_analyst_estimate_revisions.
+- A just-ended quarter can be period_ended=true before it is reported.""")
 async def get_analyst_estimates(
     ctx: Context,
     symbol: Symbol,
     limit: Annotated[
         int,
-        Field(description="Quarters (1-20, default 8), counted back from the furthest of the next 4 quarters it "
-                          "reaches: 8 = the next 4 + the last 4 ended; 2 = the next 2.", ge=1, le=20),
+        Field(description='Number of quarters (default 8).', ge=1, le=20),
     ] = 8,
 ) -> AnalystEstimatesResult:
-    """One company's quarterly analyst consensus — EPS, revenue, EBITDA and net income averages, EPS/revenue low-high, analyst counts, consensus YoY growth — for the next 4 quarters and the quarters just ended, newest period first. The direct read for "what does the street expect from X".
-
-    FLOW: get_earnings_history for the reported EPS/revenue surprise per quarter;
-    company_financials for the GAAP statements.
-
-    Returns {"symbol", "limit", "count", "rows", "note"}, newest period first. A row is
-    {symbol, period_end, period_ended, eps_avg, eps_low, eps_high, revenue_avg, revenue_low,
-    revenue_high, ebitda_avg, net_income_avg, num_analysts_eps, num_analysts_revenue,
-    eps_yoy_growth, revenue_yoy_growth, est_range_is_modeled}.
-
-    READING THE NUMBERS:
-    - Actual vs estimate is worked out by the agent: line an ended quarter up with
-      company_financials by period_end to the NEAREST date (they can differ by a day, e.g.
-      2025-10-24 vs 2025-10-25), or use get_earnings_history for EPS/revenue surprise.
-    - EPS here is adjusted; EDGAR EPS in company_financials is GAAP, so comparing the two
-      directly misreads a beat as a miss (CSCO: 0.85 GAAP vs 1.03 consensus).
-    - Growth columns are consensus vs the year-ago quarter's consensus, as FRACTIONS
-      (0.05 = +5%).
-    - eps/revenue low and high are null when est_range_is_modeled: the vendor's band there
-      is synthetic.
-    - For how the consensus has been revised over time, use get_analyst_estimate_revisions.
-    - A just-ended quarter can be period_ended=true before it is reported.
-
-    An unknown symbol returns no rows (never a 404): `note` is set only then. A 422 means a
-    bad symbol or limit. A 401 means the sign-in expired (your MCP client re-runs OAuth).
-    Requires auth (your MCP client attaches the OAuth bearer automatically). Rate-limited
-    100/min per user; counts toward plan quota.
-    """
+    """Analyst forecasts for one company's earnings and revenue."""
     symbol = symbol.strip().upper()
     rows = _list(
         await _send(ctx, "POST", "/analyst-estimates", json={"symbol": symbol, "limit": limit}),
@@ -161,6 +139,15 @@ async def get_analyst_estimates(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Analyst Estimate Revisions", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""Returns {"symbol", "period", "periods", "count", "rows", "note"}, ordered by period_end,
+then line_item. A row is {symbol, period_end, line_item, current_value, value_4w_ago,
+change_4w_pct, value_13w_ago, change_13w_pct, revisions, last_changed_at, history}; any
+field may be null.
+- change_4w_pct and change_13w_pct are PERCENTS (2.04 = +2.04%), not fractions.
+- revisions counts the changes seen; history is [{as_of, value}], oldest first.
+- History starts 2026-12-13 and is captured weekly (Sundays), so 4- and 13-week values
+  are null until that much history exists, and a change shows up the week after it
+  happens.""")
 async def get_analyst_estimate_revisions(
     ctx: Context,
     symbol: Symbol,
@@ -172,26 +159,7 @@ async def get_analyst_estimate_revisions(
                           "numAnalystsEps (the default when omitted). A 422 lists the valid names."),
     ] = None,
 ) -> AnalystEstimateRevisionsResult:
-    """How one company's analyst consensus for its upcoming fiscal periods has moved, per figure: the current value, the value 4 and 13 weeks ago with the % change, how many revisions were seen and the dated history of every value. Use it for "are analysts raising or cutting X's estimates?", "how has AAPL's EPS consensus moved?" or estimate momentum around earnings.
-
-    FLOW: get_analyst_estimates for the full current consensus; get_analyst_rating_actions
-    for the rating changes behind a revision.
-
-    Returns {"symbol", "period", "periods", "count", "rows", "note"}, ordered by period_end,
-    then line_item. A row is {symbol, period_end, line_item, current_value, value_4w_ago,
-    change_4w_pct, value_13w_ago, change_13w_pct, revisions, last_changed_at, history}; any
-    field may be null.
-    - change_4w_pct and change_13w_pct are PERCENTS (2.04 = +2.04%), not fractions.
-    - revisions counts the changes seen; history is [{as_of, value}], oldest first.
-    - History starts 2026-12-13 and is captured weekly (Sundays), so 4- and 13-week values
-      are null until that much history exists, and a change shows up the week after it
-      happens.
-
-    An unknown symbol returns no rows (never a 404): `note` is set only then. A 422 means a
-    bad symbol, period, periods or line item name. A 401 means the sign-in expired (your MCP
-    client re-runs OAuth). Requires auth (your MCP client attaches the OAuth bearer
-    automatically). Rate-limited 100/min per user; counts toward plan quota.
-    """
+    """How analyst forecasts for one company have changed."""
     symbol = symbol.strip().upper()
     body: dict[str, Any] = {"symbol": symbol}
     if period is not None:
@@ -213,28 +181,18 @@ async def get_analyst_estimate_revisions(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Analyst Rating Actions", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""Returns {"symbol", "count", "rows", "note"}, newest first. A row is {date,
+rating_company, prev_rating, new_rating, action, news_title, publisher, news_url}.
+- action is "upgrade", "downgrade" or "maintain".
+- Ratings are in each firm's own words (Overweight, Buy, Outperform...): do not map them
+  onto one scale without saying so.
+- news_* are null for most actions: only each firm's latest sourced article is on file.""")
 async def get_analyst_rating_actions(
     ctx: Context,
     symbol: Symbol,
     limit: Annotated[int, Field(description="Actions to return (1-200, default 25).", ge=1, le=200)] = 25,
 ) -> RatingActionsResult:
-    """One company's analyst rating actions — upgrades, downgrades and maintains, firm by firm — newest first. The direct read for "who downgraded X", "recent analyst actions on X".
-
-    FLOW: get_analyst_rating_summary for where each firm stands now and the consensus;
-    get_analyst_estimates for the numbers behind the ratings.
-
-    Returns {"symbol", "count", "rows", "note"}, newest first. A row is {date,
-    rating_company, prev_rating, new_rating, action, news_title, publisher, news_url}.
-    - action is "upgrade", "downgrade" or "maintain".
-    - Ratings are in each firm's own words (Overweight, Buy, Outperform...): do not map them
-      onto one scale without saying so.
-    - news_* are null for most actions: only each firm's latest sourced article is on file.
-
-    An unknown symbol returns no rows (never a 404): `note` is set only then. A 422 means a
-    bad symbol or limit. A 401 means the sign-in expired (your MCP client re-runs OAuth).
-    Requires auth (your MCP client attaches the OAuth bearer automatically). Rate-limited
-    100/min per user; counts toward plan quota.
-    """
+    """Recent analyst upgrades and downgrades for one company."""
     symbol = symbol.strip().upper()
     rows = _list(
         await _send(ctx, "POST", "/analyst-rating-actions", json={"symbol": symbol, "limit": limit}),
@@ -247,6 +205,14 @@ async def get_analyst_rating_actions(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Flexreport Rating Changes", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""Returns {"symbol", "change", "days", "limit", "count", "rows", "note"}, newest first. A
+row is {symbol, flexreport_change, prev_rec, current_rec, conviction_level,
+opinionated_view, prev_snapshot, current_snapshot}.
+- flexreport_change is "UPGRADE" or "DOWNGRADE".
+- Only each symbol's LATEST change in the window is returned, not its full history.
+
+An empty result means no Flexreport rating changes in the window (or an unknown symbol,
+never a 404): `note` is set only then.""")
 async def get_flexreport_rating_changes(
     ctx: Context,
     symbol: Annotated[
@@ -260,25 +226,7 @@ async def get_flexreport_rating_changes(
     days: Annotated[int, Field(description="Look-back window in days (1-365, default 30).", ge=1, le=365)] = 30,
     limit: Annotated[int, Field(description="Rows to return (1-200, default 50).", ge=1, le=200)] = 50,
 ) -> FlexreportRatingChangesResult:
-    """Flexreport's OWN rating upgrades and downgrades — BUY / HOLD / SELL from Flexreport's rating engine, NOT sell-side analysts — one row per symbol (its latest change), newest first. The direct read for "what did Flexreport upgrade?", "your rating changes", "has Flexreport downgraded X?".
-
-    For Wall Street analyst actions (firm by firm) use get_analyst_rating_actions instead.
-
-    FLOW: get_company_snapshot for the current thesis behind a rating; situate(symbols=[...])
-    for the events that may have driven the change.
-
-    Returns {"symbol", "change", "days", "limit", "count", "rows", "note"}, newest first. A
-    row is {symbol, flexreport_change, prev_rec, current_rec, conviction_level,
-    opinionated_view, prev_snapshot, current_snapshot}.
-    - flexreport_change is "UPGRADE" or "DOWNGRADE".
-    - Only each symbol's LATEST change in the window is returned, not its full history.
-
-    An empty result means no Flexreport rating changes in the window (or an unknown symbol,
-    never a 404): `note` is set only then. A 422 means a bad symbol, change, days or limit.
-    A 401 means the sign-in expired (your MCP client re-runs OAuth). Requires auth (your MCP
-    client attaches the OAuth bearer automatically). Rate-limited 100/min per user; counts
-    toward plan quota.
-    """
+    """Recent changes to Flexreport's own Buy, Hold and Sell ratings. For Wall Street ratings, use get_analyst_rating_actions."""
     body: dict[str, Any] = {"days": days, "limit": limit}
     if symbol:
         symbol = symbol.strip().upper()
@@ -303,6 +251,13 @@ async def get_flexreport_rating_changes(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Analyst Rating Summary", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""Returns {"symbol", "consensus_rating", "firm_count", "analysis", "firms", "note"}.
+- firms is [{rating_company, rating, prev_rating, action, date}], most recently active
+  first; ratings are in each firm's own words.
+- firm_count covers every firm that acted in the year up to the latest action, even when
+  limit cuts the list.
+- analysis is {date, consensus_rating, summary} or null. It can be months old (CSCO's is
+  dated 2025-11-12): report its date, never present it as current.""")
 async def get_analyst_rating_summary(
     ctx: Context,
     symbol: Symbol,
@@ -311,24 +266,7 @@ async def get_analyst_rating_summary(
         Field(description="Firms to list (1-100, default 25), most recently active first.", ge=1, le=100),
     ] = 25,
 ) -> RatingSummaryResult:
-    """Where the analysts stand on one company now — the consensus rating, how many firms cover it, each firm's current rating and latest action, and a written analysis. The direct read for "what's the street's rating on X".
-
-    FLOW: get_analyst_rating_actions for each firm's action history; get_analyst_estimates
-    for the consensus numbers.
-
-    Returns {"symbol", "consensus_rating", "firm_count", "analysis", "firms", "note"}.
-    - firms is [{rating_company, rating, prev_rating, action, date}], most recently active
-      first; ratings are in each firm's own words.
-    - firm_count covers every firm that acted in the year up to the latest action, even when
-      limit cuts the list.
-    - analysis is {date, consensus_rating, summary} or null. It can be months old (CSCO's is
-      dated 2025-11-12): report its date, never present it as current.
-
-    An unknown symbol returns empty lists (never a 404): `note` is set only then. A 422
-    means a bad symbol or limit. A 401 means the sign-in expired (your MCP client re-runs
-    OAuth). Requires auth (your MCP client attaches the OAuth bearer automatically).
-    Rate-limited 100/min per user; counts toward plan quota.
-    """
+    """Current analyst ratings and consensus for one company."""
     symbol = symbol.strip().upper()
     data = _dict(
         await _send(ctx, "POST", "/analyst-rating-summary", json={"symbol": symbol, "limit": limit}),
@@ -341,13 +279,25 @@ async def get_analyst_rating_summary(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Insider Transactions", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""Returns {"symbol", "side", "role", "count", "rows", "note"}, newest first. A row is
+{transaction_date, filing_date, insider_name, position, is_ceo, is_director, is_founder,
+is_ten_pct_owner, side, transaction_code, shares, filing_price, close_price, mkt_value,
+shares_owned_after, is_10b5_1, direct_indirect, security, accession, sec_url, footnotes}.
+
+READING THE NUMBERS:
+- mkt_value is shares x that day's close for every side: for GRANT/EXERCISE/TAX_WITHHOLD
+  it is market value, not money paid.
+- footnotes carry weighted-average price ranges and 10b5-1 plan adoption dates; they are
+  ~1 KB a row, so keep limit modest (CSCO default = 49 rows, 53 KB).
+
+An empty result means no matching trades by senior insiders in 6 months, or an unknown
+symbol (never a 404): `note` is set only then.""")
 async def get_insider_transactions(
     ctx: Context,
     symbol: Symbol,
     side: Annotated[
         list[InsiderSide],
-        Field(description="Transaction sides to return (default BUY and SELL: open-market trades). Add GRANT, "
-                          "EXERCISE, TAX_WITHHOLD, GIFT_IN, GIFT_OUT or OTHER for the rest.", min_length=1),
+        Field(description='Trade types. Default is buys and sells.', min_length=1),
     ] = ["BUY", "SELL"],
     role: Annotated[
         Optional[list[InsiderRole]],
@@ -360,31 +310,7 @@ async def get_insider_transactions(
               ge=1, le=500),
     ] = 50,
 ) -> InsiderTransactionsResult:
-    """One company's individual insider (Form 4) transactions — who bought or sold, how many shares, at what price, under a 10b5-1 plan or not — newest first. The direct read for "has X's CEO been selling", "insider buys at X".
-
-    Senior insiders only, last 6 months.
-
-    FLOW: get_insider_activity_summary first for the quarter-by-quarter picture and who
-    the net buyers/sellers are; then this for the trades behind a quarter. `sec_url` is the
-    filing.
-
-    Returns {"symbol", "side", "role", "count", "rows", "note"}, newest first. A row is
-    {transaction_date, filing_date, insider_name, position, is_ceo, is_director, is_founder,
-    is_ten_pct_owner, side, transaction_code, shares, filing_price, close_price, mkt_value,
-    shares_owned_after, is_10b5_1, direct_indirect, security, accession, sec_url, footnotes}.
-
-    READING THE NUMBERS:
-    - mkt_value is shares x that day's close for every side: for GRANT/EXERCISE/TAX_WITHHOLD
-      it is market value, not money paid.
-    - footnotes carry weighted-average price ranges and 10b5-1 plan adoption dates; they are
-      ~1 KB a row, so keep limit modest (CSCO default = 49 rows, 53 KB).
-
-    An empty result means no matching trades by senior insiders in 6 months, or an unknown
-    symbol (never a 404): `note` is set only then. A 422 means a bad symbol, side, role or
-    limit. A 401 means the sign-in expired (your MCP client re-runs OAuth). Requires auth
-    (your MCP client attaches the OAuth bearer automatically). Rate-limited 100/min per
-    user; counts toward plan quota.
-    """
+    """Individual share purchases and sales by company insiders over the last 6 months."""
     symbol = symbol.strip().upper()
     body: dict[str, Any] = {"symbol": symbol, "side": side, "limit": limit}
     if role:
@@ -405,35 +331,25 @@ async def get_insider_transactions(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Insider Activity Summary", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""Returns {"symbol", "quarters", "insiders", "note"}.
+- quarters: [{quarter, buy_count, sell_count, buy_shares, sell_shares, buy_value,
+  sell_value, net_value, net_buy_ratio, n_insiders, n_buyers, n_sellers, ceo_bought,
+  ceo_sold, dir_buy_count, dir_sell_count, grant_shares, grant_count, first_txn_date,
+  last_txn_date}], newest quarter first.
+- insiders: [{insider_name, position, is_ceo, is_director, is_founder, is_ten_pct_owner,
+  activity, buy_count, sell_count, buy_shares, sell_shares, buy_value, sell_value,
+  net_value, net_buy_ratio, grant_shares, first_txn_date, last_txn_date}].
+  insiders covers the last 6 months, largest net dollar value first.
+
+READING THE NUMBERS: Buy/sell/net are open-market trades only, valued at market close;
+net_buy_ratio runs -1 (all selling) to +1 (all buying). Grants are counted separately
+(grant_shares, grant_count) and are not in buy/sell/net.""")
 async def get_insider_activity_summary(
     ctx: Context,
     symbol: Symbol,
     limit: Annotated[int, Field(description="Quarters to return (1-36, default 8).", ge=1, le=36)] = 8,
 ) -> InsiderActivitySummaryResult:
-    """One company's insider buying and selling rolled up by quarter and by insider — counts, shares, dollar value, net, net-buy ratio, CEO/director activity, grants. The direct read for "are insiders buying or selling X", "who is selling".
-
-    FLOW: get_insider_transactions for the individual trades behind a quarter (pass `role`
-    to narrow to the CEO or directors).
-
-    Returns {"symbol", "quarters", "insiders", "note"}.
-    - quarters: [{quarter, buy_count, sell_count, buy_shares, sell_shares, buy_value,
-      sell_value, net_value, net_buy_ratio, n_insiders, n_buyers, n_sellers, ceo_bought,
-      ceo_sold, dir_buy_count, dir_sell_count, grant_shares, grant_count, first_txn_date,
-      last_txn_date}], newest quarter first.
-    - insiders: [{insider_name, position, is_ceo, is_director, is_founder, is_ten_pct_owner,
-      activity, buy_count, sell_count, buy_shares, sell_shares, buy_value, sell_value,
-      net_value, net_buy_ratio, grant_shares, first_txn_date, last_txn_date}].
-      insiders covers the last 6 months, largest net dollar value first.
-
-    READING THE NUMBERS: Buy/sell/net are open-market trades only, valued at market close;
-    net_buy_ratio runs -1 (all selling) to +1 (all buying). Grants are counted separately
-    (grant_shares, grant_count) and are not in buy/sell/net.
-
-    An unknown symbol returns empty lists (never a 404): `note` is set only when a list is
-    empty. A 422 means a bad symbol or limit. A 401 means the sign-in expired (your MCP
-    client re-runs OAuth). Requires auth (your MCP client attaches the OAuth bearer
-    automatically). Rate-limited 100/min per user; counts toward plan quota.
-    """
+    """Insider buying and selling for one company, summarized by quarter and person."""
     symbol = symbol.strip().upper()
     data = _dict(
         await _send(ctx, "POST", "/insider-activity-summary", json={"symbol": symbol, "limit": limit}),

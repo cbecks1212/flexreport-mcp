@@ -42,25 +42,23 @@ _MAX_EVENTS_CAP = 200
 # in `_read_sse`, not rejected, so the caps are documented rather than enforced.
 _Cursor = Annotated[
     Optional[str],
-    Field(description="The `cursor` returned by the previous read; resume after it. Omit to start at now."),
+    Field(description='Cursor from the last call. Omit on the first call.'),
 ]
 _MaxEvents = Annotated[
     int,
-    Field(description=f"Return after this many matched events (clamped to 1-{_MAX_EVENTS_CAP})."),
+    Field(description='Stop after this many events (1-200).'),
 ]
 _MaxWait = Annotated[
     int,
-    Field(description=f"Return after this many seconds even if fewer events arrived (clamped to 1-{_MAX_WAIT_CAP_S})."),
+    Field(description='Stop waiting after this many seconds (1-55).'),
 ]
 _Topics = Annotated[
     Optional[list[str]],
-    Field(description="Event types or families from list_options(\"event_types\") (e.g. \"eps_update\", "
-                      "\"earnings\"), plus the stream-only \"report_plan\"; case-insensitive. Omit for every topic."),
+    Field(description='Event types or families, or report_plan for new reports. Omit for all.'),
 ]
 _Symbols = Annotated[
     Optional[list[str]],
-    Field(description="Tickers to listen for (13f_* filer events carry the filer's CIK in the symbol slot). "
-                      "Omit for every symbol."),
+    Field(description='Only these tickers. Omit for all.'),
 ]
 _SubscriptionId = Annotated[
     str,
@@ -265,12 +263,7 @@ async def stream_events(
     max_events: _MaxEvents = 20,
     max_wait_seconds: _MaxWait = 30,
 ) -> StreamReadResult:
-    """Listen for realtime events as they publish: a bounded read of the ad-hoc stream, with the filter passed inline and nothing saved server-side. Returns after `max_events` matched events or `max_wait_seconds` (cap 55 s); call again to keep listening and ALWAYS pass the returned `cursor` back, or the next call starts at "now" and drops what published in between. Omit `cursor` on the first call.
-
-    `topics` (any mix): event types or families from list_options("event_types"), plus the stream-only `report_plan` topic, a frame each time a symbol's new report is published (then get_latest_report([symbol]) returns it). `symbols`: tickers (13f_* filer events carry the filer's CIK). Neither = everything; an unknown topic is a 422 listing the allowed values.
-
-    For a live-streaming ask, the default delivery is a dashboard (in Claude, an Artifact) whose page loops this call with its cursor; stream into chat only when asked. Screening the stream for ideas: get_workflow("stock-screener") first. For a subscription that resumes by itself, use register_event_subscription. Requires sign-in. The result carries a `guide`.
-    """
+    """Listen for new events as they are published. Waits up to 55 seconds. Call again with the returned cursor to keep listening."""
     params: dict[str, Any] = {}
     if topics:
         params["topics"] = [t.strip() for t in topics if t and t.strip()]
@@ -285,44 +278,32 @@ async def stream_events(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Stream Quotes", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""Returns {"events": [...], "closed": null | reason, "elapsed_seconds": n,
+"keepalives": n}. `events` holds snapshot, update and error frames in arrival
+order, each tagged by `event`; quote frames carry {symbol, price, change,
+change_percent, volume, timestamp, delay_status} (fields not requested are left
+out). Keepalive frames are dropped and only counted. delay_status on each event says
+real time, delayed or closed. UK .L prices are in pence.
+
+Limits: at most 25 symbols per stream and 3 open streams per user — a 429 means
+the stream cap (wait for Retry-After or for another stream to close); a 503 means
+the server's stream capacity is full (wait for Retry-After). Either way get_quotes
+still works meanwhile.""")
 async def stream_quotes(
     ctx: Context,
     symbols: Annotated[
         list[str],
-        Field(description="Tickers to watch, e.g. [\"AAPL\", \"VOD.L\", \"^GSPC\"] (1-25); sent as one "
-                          "comma-separated `symbols` parameter.",
+        Field(description='1 to 25 tickers.',
               min_length=1, max_length=25),
     ],
     fields: Annotated[
         Optional[list[_QuoteField]],
-        Field(description="Quote fields to return: price, change, change_percent, volume, timestamp. Omit for all."),
+        Field(description='Price fields to return. Omit for all.'),
     ] = None,
     max_events: _MaxEvents = 50,
     max_wait_seconds: _MaxWait = 30,
 ) -> QuoteStreamResult:
-    """Watch live prices for up to 25 US/UK tickers — a bounded read of the backend's
-    quote stream (`GET /quotes/stream`, SSE). Use this for "stream / watch / live
-    quotes"; for a one-off price use get_quotes.
-
-    THE LOOP: call repeatedly to keep watching prices; each call opens with a snapshot
-    of every symbol, then updates as quotes change (about every 15 s while the market is
-    open). A call returns after `max_events` events or `max_wait_seconds` (cap 55 s),
-    whichever comes first, and always closes its stream. When the market is closed only
-    snapshots and keepalives arrive, so use get_quotes instead.
-
-    Returns {"events": [...], "closed": null | reason, "elapsed_seconds": n,
-    "keepalives": n}. `events` holds snapshot, update and error frames in arrival
-    order, each tagged by `event`; quote frames carry {symbol, price, change,
-    change_percent, volume, timestamp, delay_status} (fields not requested are left
-    out). Keepalive frames are dropped and only counted. delay_status on each event says
-    real time, delayed or closed. UK .L prices are in pence.
-
-    Limits: at most 25 symbols per stream and 3 open streams per user — a 429 means
-    the stream cap (wait for Retry-After or for another stream to close); a 503 means
-    the server's stream capacity is full (wait for Retry-After). Either way get_quotes
-    still works meanwhile. A 401 means the sign-in expired (your MCP client re-runs
-    OAuth). Requires auth (your MCP client attaches the OAuth bearer automatically).
-    """
+    """Watch live prices for up to 25 US or UK stocks. Call again to keep watching. For a single price check, use get_quotes."""
     syms = [s.strip() for s in symbols if s and s.strip()]
     if not syms:
         raise ToolError("`symbols` is required — 1-25 tickers, e.g. [\"AAPL\", \"VOD.L\"].")
@@ -337,36 +318,18 @@ async def stream_quotes(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Register Event Subscription", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
+@guide("""Returns {subscription_id, filter, cursor, created_at}. `filter` echoes the
+normalised filter (topics lower-cased, symbols upper-cased, duplicates dropped);
+`cursor` is the position the subscription starts from — only events published
+AFTER registration are ever delivered. KEEP the subscription_id: there is no list
+endpoint yet, and it is what stream_event_subscription and
+delete_event_subscription take.""")
 async def register_event_subscription(
     ctx: Context,
     topics: _Topics = None,
     symbols: _Symbols = None,
 ) -> RegisterSubscriptionResult:
-    """Save a realtime-event filter server-side and get a `subscription_id` whose
-    stream resumes where the last read stopped (`POST /register-subscription`).
-
-    For a live-streaming ask, the default is a dashboard (in Claude, an Artifact) that
-    loops stream_events itself — see stream_events. Register a subscription when the
-    user wants a saved filter that resumes across sessions.
-
-    Returns {subscription_id, filter, cursor, created_at}. `filter` echoes the
-    normalised filter (topics lower-cased, symbols upper-cased, duplicates dropped);
-    `cursor` is the position the subscription starts from — only events published
-    AFTER registration are ever delivered. KEEP the subscription_id: there is no list
-    endpoint yet, and it is what stream_event_subscription and
-    delete_event_subscription take.
-
-    `topics` / `symbols` as in stream_events: event types and families from
-    list_options("event_types") plus the stream-only `report_plan` topic; an empty
-    body listens to everything. Same vocabulary rules — `report_plan` for "stream
-    full research as it is minted", a family for "everything earnings-related",
-    symbols for a watchlist. 30 registrations/hour per user; delete what you no
-    longer need. The stream keeps ~2,000 entries (several days at current volume): a
-    subscription idle longer than that resumes at the oldest entry and may have
-    missed events.
-
-    Requires auth (your MCP client attaches the OAuth bearer automatically).
-    """
+    """Save an event filter so you can read it later without missing events. Returns a subscription_id. Keep it, as subscriptions cannot be listed."""
     body: dict[str, Any] = {}
     if topics:
         body["topics"] = [t.strip() for t in topics if t and t.strip()]
@@ -384,16 +347,12 @@ async def stream_event_subscription(
     subscription_id: _SubscriptionId,
     cursor: Annotated[
         Optional[str],
-        Field(description="Override the saved position for this one connection (not persisted). "
-                          "Omit to resume where the last read stopped."),
+        Field(description='Start from this point instead of the saved one.'),
     ] = None,
     max_events: _MaxEvents = 20,
     max_wait_seconds: _MaxWait = 30,
 ) -> StreamReadResult:
-    """Read the next events on a saved subscription (from register_event_subscription): a bounded read that resumes from the position saved when the previous read closed, so repeated calls see every matching event exactly once, with no cursor bookkeeping. Same result shape and limits as stream_events (`max_events`, `max_wait_seconds` up to 55 s); `cursor` only overrides the saved position for one read.
-
-    For a dashboard, prefer the ad-hoc stream_events loop: a subscription read can stall. An empty `events` list means nothing matched in the window. `closed` = "subscription deleted" means stop reconnecting. 404 covers both a missing id and another user's id. Requires sign-in.
-    """
+    """Read new events from a saved subscription, picking up where the last read stopped."""
     sid = (subscription_id or "").strip()
     if not sid:
         raise ToolError("`subscription_id` is required — the id returned by register_event_subscription.")
@@ -407,17 +366,13 @@ async def stream_event_subscription(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Delete Event Subscription", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
+@guide("""Returns {"status": "DELETED", "subscription_id": ...}; any stream still open on it
+ends with a `closed` frame within one read cycle (<= 8 s). 404 `unknown
+subscription_id` for a missing id or another user's id. Registrations are
+rate-limited (30/hour), so delete subscriptions the user is done with rather than
+registering fresh ones for every session.""")
 async def delete_event_subscription(ctx: Context, subscription_id: _SubscriptionId) -> DeleteSubscriptionResult:
-    """Remove a saved event subscription (`DELETE /event-subscription/{subscription_id}`).
-
-    Returns {"status": "DELETED", "subscription_id": ...}; any stream still open on it
-    ends with a `closed` frame within one read cycle (<= 8 s). 404 `unknown
-    subscription_id` for a missing id or another user's id. Registrations are
-    rate-limited (30/hour), so delete subscriptions the user is done with rather than
-    registering fresh ones for every session.
-
-    Requires auth (your MCP client attaches the OAuth bearer automatically).
-    """
+    """Delete a saved event subscription."""
     sid = (subscription_id or "").strip()
     if not sid:
         raise ToolError("`subscription_id` is required — the id returned by register_event_subscription.")

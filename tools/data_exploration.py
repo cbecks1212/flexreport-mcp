@@ -49,38 +49,19 @@ async def company_financials(
     symbol: Annotated[str, Field(description="Covered ticker, e.g. \"MAR\".")],
     financial_type: Annotated[
         FinancialType,
-        Field(description="The table to read (default edgar_quarterly_financials). Standardized statements: "
-                          "edgar_quarterly_financials / edgar_annual_financials. As filed (XBRL facts with accession "
-                          "and filing_url): edgar_10q_financials / edgar_10k_financials — pass line_items. "
-                          "edgar_eight_k: financial tables from 8-Ks. edgar_financials_yoy_change_m: year-over-year "
-                          "change per line item. ratios_ttm_latest_v: the latest trailing-twelve-month ratios and "
-                          "key metrics, one row per ratio, with peer_avg and industry_avg. ratios_ttm: the daily "
-                          "history of the same values."),
+        Field(description='Which table to read.'),
     ] = "edgar_quarterly_financials",
     limit: Annotated[
         int,
-        Field(description="Most recent periods to return (1-12, default 5). 5 quarters include the same quarter "
-                          "last year; lower it only when the year-ago comparison is not wanted. For ratios_ttm it "
-                          "counts daily snapshots; for ratios_ttm_latest_v it is ignored and every ratio comes back.",
+        Field(description='Number of periods (1-12, default 5).',
               ge=1, le=12),
     ] = 5,
     line_items: Annotated[
         Optional[list[str]],
-        Field(description="Only these line items (max 50). Standardized camelCase names for the standardized and "
-                          "growth tables, e.g. [\"revenue\", \"operatingIncome\", \"netIncome\", \"epsDiluted\", "
-                          "\"operatingCashFlow\", \"freeCashFlow\"]; XBRL concepts for the as-filed tables, e.g. "
-                          "[\"us-gaap_Revenues\"]. The ratio tables (ratios_ttm_latest_v, ratios_ttm) take ratio "
-                          "names, e.g. [\"priceToEarningsRatio\", \"evToEBITDA\", \"freeCashFlowYield\", "
-                          "\"grossProfitMargin\"]; pass line_items for both, since a symbol has about 99 ratios. "
-                          "Not allowed for edgar_eight_k.", max_length=50),
+        Field(description='Line items or ratio names to return.', max_length=50),
     ] = None,
 ) -> CompanyFinancialsResult:
-    """One company's EDGAR financial statements, read directly and synchronously: standardized quarterly or annual statements, the facts as filed in 10-Qs and 10-Ks (with accession and filing link), 8-K financial tables, year-over-year change, and trailing-twelve-month ratios (latest, with peer and industry averages, or daily history). The tool for "what did X report" and the tables a financials_release refreshes; prefer it over explore_data_catalogue for one company.
-
-    Always pass `line_items`: unfiltered as-filed pulls cost 28K-108K tokens. `limit` counts periods (1-12, default 5, which includes the year-ago quarter). The YoY table refreshes after the call transcript and at 19:00 ET, so on a print's evening it can still show the prior quarter.
-
-    US SEC filers only (ratios also cover non-filers). 404 = symbol not covered (see onboard_symbol), 422 = bad argument. The result carries a `guide`: row shape, the stale-YoY check and how to cite a row.
-    """
+    """One company's financial statements and ratios from SEC filings. Always pass line_items to keep the result small. US filers only."""
     body: dict[str, Any] = {"symbol": symbol.strip().upper(), "financial_type": financial_type, "limit": limit}
     items = [i.strip() for i in line_items or [] if i and i.strip()]
     if items:
@@ -116,49 +97,31 @@ S1TableName = Literal["s1_significant_passages", "s1_raw_tables"]
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Company S-1 Passages And Tables", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""Returns {"symbol", "s1_significant_passages": [...], "s1_raw_tables": [...]}.
+  passage rows  passage_id, section, anchor, page_number, type, passage (VERBATIM
+                filing text — quote it as is), why_significant (a model's note on
+                why it matters: attribute it to the analysis, never to the filing)
+  table rows    page_number, table_number, table_context, table_text
+Every row carries accession_no, form ("S-1" or "S-1/A"), filing_date and source_url
+(the filing on sec.gov): cite the filing with them. With limit > 1 the rows of
+several filings arrive together; tell them apart by accession_no / filing_date.""")
 async def company_s1(
     ctx: Context,
     symbol: Annotated[str, Field(description="Ticker of the S-1 filer, e.g. \"ANT\".")],
     table_names: Annotated[
         Optional[list[S1TableName]],
-        Field(description="What to read (default [\"s1_significant_passages\"]): s1_significant_passages = the key "
-                          "passages, verbatim, with why each matters; s1_raw_tables = the filing's tables as text."),
+        Field(description='Passages (default) or raw tables.'),
     ] = None,
     limit: Annotated[
         int,
-        Field(description="Most recent S-1 / S-1/A filings to read (1-5, default 1). 1 is the latest filing; raise "
-                          "it only to compare an amendment with the original.", ge=1, le=5),
+        Field(description='Number of filings (1-5).', ge=1, le=5),
     ] = 1,
     sections: Annotated[
         Optional[list[str]],
-        Field(description="Only passages in these sections (case-insensitive), named exactly as list_s1_sections "
-                          "returns them, e.g. [\"Risk Factors\"]. Filters s1_significant_passages only."),
+        Field(description='Section names from list_s1_sections.'),
     ] = None,
 ) -> CompanyS1Result:
-    """A company's S-1 registration statement (IPO prospectus) read directly — its key passages, verbatim, and its tables. The targeted tool for "what does X's S-1 say about ...", risk factors, use of proceeds, dilution, the business and its numbers before listing.
-
-    ===> CALL list_s1_sections(symbol) FIRST and pass `sections`. An unfiltered passages
-    read of one filing runs to about 390 KB — more than most contexts take in one
-    result. list_s1_sections is small: each section that holds key passages, its pages,
-    and how many passages it holds. Pick the sections the question needs, then call
-    this with sections=[...]. Read s1_raw_tables only when the question needs a table's
-    numbers, and keep limit=1 unless comparing filings.
-
-    `situate` web nodes for an S-1 carry a fetch hint that calls this tool with
-    {symbol, table_names, limit}; add `sections` to it rather than running it bare.
-
-    Returns {"symbol", "s1_significant_passages": [...], "s1_raw_tables": [...]}.
-      passage rows  passage_id, section, anchor, page_number, type, passage (VERBATIM
-                    filing text — quote it as is), why_significant (a model's note on
-                    why it matters: attribute it to the analysis, never to the filing)
-      table rows    page_number, table_number, table_context, table_text
-    Every row carries accession_no, form ("S-1" or "S-1/A"), filing_date and source_url
-    (the filing on sec.gov): cite the filing with them. With limit > 1 the rows of
-    several filings arrive together; tell them apart by accession_no / filing_date.
-
-    Errors: a 404 means no S-1 is stored for the symbol; a 422 a bad argument.
-    Requires auth (your MCP client attaches the OAuth bearer automatically).
-    """
+    """Read a company's S-1 IPO filing: key passages and tables. Call list_s1_sections first and pick sections."""
     symbol = symbol.strip().upper()
     tables = list(dict.fromkeys(table_names or ["s1_significant_passages"]))
     body: dict[str, Any] = {"symbol": symbol, "table_names": tables, "limit": limit}
@@ -181,23 +144,15 @@ async def company_s1(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="List S-1 Sections", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""Returns {"symbol", "count", "sections": [{section, start_page, end_page, passages,
+accession_no, form, filing_date}]}. `passages` counts the key passages in the
+section, so it also says how large a sections-filtered read will be. Only the
+LATEST S-1 / S-1/A is listed; accession_no / form / filing_date say which one.""")
 async def list_s1_sections(
     ctx: Context,
     symbol: Annotated[str, Field(description="Ticker of the S-1 filer, e.g. \"ANT\".")],
 ) -> S1SectionsResult:
-    """The sections of a company's latest S-1 that hold key passages, in document order — the table of contents to read before company_s1.
-
-    ===> Call this BEFORE company_s1 and pass the section names you need as
-    company_s1(symbol, sections=[...]). A full passages read runs to about 390 KB;
-    this is a few KB.
-
-    Returns {"symbol", "count", "sections": [{section, start_page, end_page, passages,
-    accession_no, form, filing_date}]}. `passages` counts the key passages in the
-    section, so it also says how large a sections-filtered read will be. Only the
-    LATEST S-1 / S-1/A is listed; accession_no / form / filing_date say which one.
-
-    Errors: a 404 means no S-1 is stored for the symbol. Public, no auth.
-    """
+    """List the sections of a company's S-1 IPO filing."""
     symbol = symbol.strip().upper()
     resp = _ok(await _send(ctx, "GET", "/list-s1-sections", params={"ticker": symbol}, require_auth=False))
     if isinstance(resp, dict) and isinstance(resp.get("sections"), list):
@@ -232,18 +187,7 @@ async def explore_data_catalogue(
                           "margins trended over the past 8 quarters?\"."),
     ],
 ) -> TaskDispatch:
-    """Open-ended research over Flexreport's data platform: plans and runs queries against the data catalogue from a plain-English question, and returns full result sets to render as charts and tables. Asynchronous: returns a task_id; poll get_task_status (usually about a minute, up to ~5). 20 runs per hour per user.
-
-    Before running it:
-    - One company's reported statements: company_financials (synchronous, seconds).
-    - Check list_saved_queries. A saved row of the same shape (match on `metadata`, skip `stale` rows) replays with run_saved_query in seconds, without using this budget.
-    - Event-driven questions: call situate(symbols=[...]) first, and name only tables that have refreshed since the event.
-    - Enumerations: list_options. Coverage counts: explore_data_coverage.
-
-    Run it on its own. generate_research_report is a separate, later step, only when the user explicitly asks for a full report. Once the results are shown, offer once to save the request with save_user_query.
-
-    The result carries a `guide`: the result shape, citing sources with trace_data_sources, and what a REJECTED validation means.
-    """
+    """Answer a custom data question in plain English and return tables. Use when no dedicated tool fits. Takes 1 to 5 minutes. Limit 20 per hour."""
     return _ok(await _send(
         ctx, "POST", "/data-catalogue-exploration",
         json={"query": query},
@@ -264,12 +208,7 @@ async def explore_data_coverage(
                           "symbols in the investor relations dataset, broken out by sector\"."),
     ],
 ) -> TaskDispatch:
-    """What the platform covers: counts and breakdowns of which symbols carry a dataset (IR decks, transcripts, 13F, insider trades, estimates...), by sector, industry, country, market cap or year, and how far history goes. Public at the backend: coverage questions are never plan- or quota-gated, so never tell the user one needs an upgrade.
-
-    Use it for coverage COUNTS ("how many companies have transcripts?", "UK coverage by sector?"). A LIST of what exists ("which sectors are available?", "is X covered?") is list_options; the DATA itself is explore_data_catalogue. Never answer a coverage count from memory, from the headline universe figures, or by counting a list_options payload.
-
-    Asynchronous: returns a task_id; poll get_task_status (about 1-5 minutes). Results go to the dashboard. 20 runs per hour.
-    """
+    """Count what data Flexreport has, for example how many companies have call transcripts. Takes 1 to 5 minutes."""
     return _ok(await _send(
         ctx, "POST", "/data-coverage-exploration",
         json={"query": query}, require_auth=False,
@@ -336,33 +275,24 @@ async def get_signed_sql_drilldown(
     ctx: Context,
     encrypted_query_token: Annotated[
         str,
-        Field(description="A situate web node's `signed_query_url`, or just its `t` "
-                          "parameter — verbatim. Never construct or edit one; never pass SQL."),
+        Field(description='Link or token from a situate result, unchanged.'),
     ],
     prompt: Annotated[
         Optional[str],
-        Field(description="Placeholder-twin tokens only: natural-language fill for slots `values` did not "
-                          "cover, e.g. \"the same rows for KSS\". Omit for a plain event-web link.",
+        Field(description='Plain English change, such as another ticker.',
               max_length=2000),
     ] = None,
     values: Annotated[
         Optional[dict],
-        Field(description="Placeholder-twin tokens only (preferred over prompt): {slot name: typed value}, "
-                          "filled deterministically, e.g. {\"symbol\": \"KSS\"}. Omit for a plain link."),
+        Field(description='New values for the query, such as symbol.'),
     ] = None,
     max_rows: Annotated[
         Optional[int],
-        Field(description="Cap on rows returned, e.g. 500; the response then carries row_count and "
-                          "truncated: true. Pass it on any drilldown that can fan out to constituents.",
+        Field(description='Maximum rows to return.',
               ge=1, le=100000),
     ] = None,
 ) -> QueryRowsResult:
-    """Fetch the rows behind a situate event-web node from its server-minted query token: pass the node's `signed_query_url` (or just its `t` parameter) and the rows come back directly, with no query to compose. Rows only, never SQL. In contextual drilldowns the new record is flagged `is_new_record: true` and the other rows are the context to read it against.
-
-    `values` (typed slot fill) and `prompt` (plain language) re-aim a placeholder-twin token at other entities. Always pass `max_rows`: a drilldown that fans out to constituents can return tens of thousands of rows.
-
-    A token from a saved request belongs to run_saved_query instead. Tokens are minted by the server only: never construct or edit one. 403 = invalid or tampered token (re-run situate for a fresh link); 422 = the request could not be mapped onto the token's slots. Requires sign-in.
-    """
+    """Get the rows behind a situate result, using the link it returned. Never build or edit the link."""
     extra, err = _replay_args(values, max_rows)
     if err:
         raise ToolError(err)
@@ -429,24 +359,19 @@ async def trace_data_sources(
     ctx: Context,
     relation: Annotated[
         Optional[str],
-        Field(description="Preferred form: a relation name from the result's `sources.relations[].relation`. "
-                          "Pass with `keys`."),
+        Field(description='Source name from the result. Use with keys.'),
     ] = None,
     keys: Annotated[
         Optional[list[dict]],
-        Field(description="With `relation`: one object per row to trace, carrying EVERY identifying column "
-                          "(the grain AND the period/date), e.g. [{\"symbol\": \"SNOW\", \"cik\": "
-                          "\"0001273087\", \"date\": \"2026-06-30\"}]. A few dozen rows, not the whole set."),
+        Field(description='One object per row to trace, including its identifying columns and date.'),
     ] = None,
     column: Annotated[
         Optional[str],
-        Field(description="With `relation`: trace ONE value column instead of the row — needed for YoY/change "
-                          "relations (see `sources.relations[].per_column`)."),
+        Field(description='Trace one column only.'),
     ] = None,
     encrypted_query_token: Annotated[
         Optional[str],
-        Field(description="Fallback form: a `trace_token` from a sources block, or the original `query_token` / "
-                          "`signed_query_url`, verbatim. Never construct or edit one; never pass SQL."),
+        Field(description='Token from the result, unchanged.'),
     ] = None,
     prompt: Annotated[
         Optional[str],
@@ -464,16 +389,10 @@ async def trace_data_sources(
     ] = None,
     resolve_passages: Annotated[
         bool,
-        Field(description="relation+keys form: also fetch the passage TEXT behind each citation (capped at "
-                          "20). Ask for it when you intend to quote, not by reflex."),
+        Field(description='Also return the quoted text.'),
     ] = False,
 ) -> TraceSourcesResult:
-    """Citations: resolve numbers from explore_data_catalogue, run_saved_query, get_signed_sql_drilldown or company_financials rows back to the document they were read from — the filing, the section, or a verified quote. Use it when the user asks "where does that come from?" or "can you cite that?", and before publishing a figure they will act on.
-
-    Preferred input: `relation` (from the result's `sources.relations[].relation`) plus `keys`, one object per row to trace, with every identifying column including the period/date. Alternative: an `encrypted_query_token` (a `trace_token`, `query_token` or `signed_query_url`); tokens are server-minted only, never constructed, and never pass SQL. Trace the rows you will cite, not a whole result set.
-
-    Read `traceable` before writing: "row" = cite per row, "cohort" = only the set of filings can be cited, "none" = say the number cannot be sourced. `column` traces one column (needed for YoY tables); `resolve_passages` returns the passage text. 403 = bad token, 422 = unusable input. The result carries a `guide` to its citation grains.
-    """
+    """Find the filing or quote a number came from, so you can cite it."""
     token = _query_token(encrypted_query_token) if encrypted_query_token else None
     if not relation and not token:
         raise ToolError("Pass either `relation` + `keys` (preferred — take both from the "
@@ -535,10 +454,7 @@ async def get_document_section(
         Field(description="Whitelisted section source; \"earnings_transcript\" is the only one today."),
     ] = "earnings_transcript",
 ) -> DocumentSectionResult:
-    """Open ONE numbered section of a source document: the exact earnings-call speaker turn a trace_data_sources or get_transcript_analysis citation points at. Use it to read the passage behind a number before quoting it, and to quote a speaker verbatim.
-
-    Read all four values off the citation URL (/query-section?name=...&symbol=...&year=...&quarter=...&n=...). `year` and `quarter` are the FISCAL period of the call, never the calendar quarter: the call everyone calls "Q2 2026" can be FY2026 Q4 for one company and FY2027 Q1 for another. A 404 ("no section N") almost always means the wrong period, not a missing call. Requires sign-in.
-    """
+    """Read one section of an earnings call transcript, using the details in a citation link. Year and quarter are fiscal."""
     symbol = (symbol or "").strip().upper()
     if not symbol:
         raise ToolError("`symbol` is required — the ticker the cited call belongs to.")
@@ -562,12 +478,7 @@ async def save_user_query(
                           "returned (a signed URL is unwrapped). Skip entries with no token. Never write SQL."),
     ],
 ) -> SaveQueryResult:
-    """Save the query tokens an explore_data_catalogue result produced, under the user's own wording, so the request can be replayed with run_saved_query in seconds instead of re-planned (~1-5 min, 20/hour). The backend also authors a placeholder twin of each query, so the same request can later be re-asked for another company, filer or window.
-
-    Offer it once an exploration is done and shown, and save only when the user says yes or clearly wants it again; never by reflex, never for a one-off. Pass the tokens unchanged: never write or edit one.
-
-    Owner-scoped. No upsert: saving twice creates a second row, so check list_saved_queries first and delete the stale one. Returns `id` (the delete key) and `placeholder_status`: PENDING (twins and `metadata` arrive in ~10 s to 5 min; exact replay works meanwhile) or NOT_DISPATCHED (exact replay only). 100/min. Requires sign-in.
-    """
+    """Save a data request so it can be rerun in seconds. Only when the user agrees."""
     tokens = [_query_token(t) for t in query_tokens if t and t.strip()]
     if not tokens:
         raise ToolError("query_tokens is required — pass the `query_token` values from the exploration result.")
@@ -599,12 +510,7 @@ async def list_saved_queries(
     ctx: Context,
     limit: Annotated[int, Field(description="Max rows to return, newest first.", ge=1, le=500)] = 50,
 ) -> SavedQueriesResult:
-    """The user's saved data requests, newest first. Check here BEFORE running explore_data_catalogue: a row that matches the question, exactly or in shape, answers it in seconds through run_saved_query.
-
-    Match on each row's `metadata` (`summary`, `parameters`, `datasets`), not on the `user_request` label, and skip rows marked `stale`. `metadata` and `query_placeholder` are null until the backend has authored them (~10 s to 5 min after saving): fall back to the label and an exact replay. Tell the user which saved row is reused and which values were substituted. A row close in topic but asking something different is a different question: confirm first.
-
-    Never show a token to the user. A 503 means the saved-queries table is not created yet, NOT that nothing is saved. 100/min. Requires sign-in. The result carries a `guide` to the fields and the replay choices.
-    """
+    """List the user's saved data requests. Check here before running explore_data_catalogue."""
     resp = _ok(await _send(ctx, "GET", "/get-saved-queries", params={"limit": limit}))
     # The backend returns the bare row list (with `metadata` JSONB as a JSON string);
     # shape it into the {count, saved_queries} envelope documented above.
@@ -638,31 +544,22 @@ async def run_saved_query(
     ctx: Context,
     query_tokens: Annotated[
         list[str],
-        Field(description="A saved row's `queries` list (exact replay) or its `query_placeholder` list "
-                          "(re-aiming with values/prompt), verbatim. Max 25. Never construct or edit a token."),
+        Field(description='Tokens from the saved request, unchanged.'),
     ],
     prompt: Annotated[
         Optional[str],
-        Field(description="Natural-language fill for slots `values` did not cover, e.g. \"the past 8 quarters "
-                          "of sales for KSS\". Placeholder tokens only.", max_length=2000),
+        Field(description='Plain English change to the request.', max_length=2000),
     ] = None,
     values: Annotated[
         Optional[dict],
-        Field(description="PREFERRED way to re-aim: {slot name: typed value}, keys from the row's "
-                          "`metadata.parameters`, e.g. {\"symbol\": \"KSS\"}. Entity-set slots take "
-                          "[{\"id\", \"name\"}] lists. Pass the same dict for every token."),
+        Field(description='New values, such as a different ticker.'),
     ] = None,
     max_rows: Annotated[
         Optional[int],
-        Field(description="Row cap per query, e.g. 500 — PASS IT ON EVERY REPLAY.", ge=1, le=100000),
+        Field(description='Maximum rows. Always set this.', ge=1, le=100000),
     ] = None,
 ) -> SavedQueryReplayResult:
-    """Replay a saved request against live data, synchronously and without planning: each token from a list_saved_queries row runs in order (max 25), returning rows only, never SQL. Use it instead of explore_data_catalogue whenever a saved row covers the question; it does not draw on the 20/hour exploration budget.
-
-    Pass the row's `queries` for an exact replay, or its `query_placeholder` tokens plus `values` (keyed by `metadata.parameters`, filled deterministically with no language model) to re-aim it at other entities. `prompt` fills only what `values` left out; a 422 means the request could not be mapped, so fall back to explore_data_catalogue. Always pass `max_rows` (e.g. 500): a `_constituents` companion query returns 7,000-35,000 rows uncapped.
-
-    A token from a situate web node belongs to get_signed_sql_drilldown. 403 = invalid token (the saved row is dead: re-explore, save afresh, delete the old row). Requires sign-in. The result carries a `guide`: the per-result fields to surface and how to cite.
-    """
+    """Rerun a saved data request on current data."""
     tokens = [_query_token(t) for t in query_tokens if t and t.strip()]
     if not tokens:
         raise ToolError("query_tokens is required — pass the `queries` (or `query_placeholder`) array from list_saved_queries.")
@@ -688,6 +585,7 @@ async def run_saved_query(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Delete Saved Data Request", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
+@guide("""Returns {"msg": "Deleted saved query <id>"}.""")
 async def delete_saved_query(
     ctx: Context,
     query_id: Annotated[
@@ -695,22 +593,7 @@ async def delete_saved_query(
         Field(description="The row's `id` from list_saved_queries — not a list position, not the user_request."),
     ],
 ) -> DeleteSavedQueryResult:
-    """Delete one of your saved data requests by id.
-
-    Deletion is permanent and touches no data, but the query
-    tokens go with the row and cannot be reconstructed: re-creating it means running
-    `explore_data_catalogue` again and re-saving. When more than one row looks like a
-    match, confirm WHICH one with the user before calling.
-
-    Ownership is enforced server-side. A 404 ("No saved query with id N") means the id
-    does not exist OR is not yours — the backend deliberately does not distinguish the
-    two, so never tell the user the row belongs to someone else.
-
-    Returns {"msg": "Deleted saved query <id>"}.
-
-    Requires auth (your MCP client attaches the OAuth bearer automatically).
-    Rate-limited 100/min.
-    """
+    """Permanently delete a saved data request. Confirm first."""
     return _ok(await _send(
         ctx, "DELETE", "/delete-saved-query",
         params={"query_id": query_id},
@@ -730,10 +613,7 @@ async def get_transcript_guidance(
         Field(description="Most recent calls to return (1-20, default 4, about a year of calls).", ge=1, le=20),
     ] = 4,
 ) -> TranscriptGuidanceResult:
-    """One company's guidance label call by call, newest first: RAISED, INLINE, REVISED DOWNWARDS or NOT_PROVIDED. The direct read for "did X cut guidance?" and how its guidance posture has moved; synchronous. One symbol only: market-wide questions ("who raised guidance this season?") belong in explore_data_catalogue.
-
-    A label is a model's judgment of the call's narrative, not a comparison of guidance numbers, and it is the dominant signal when a company raised one metric and cut another: read the same call's get_transcript_analysis before publishing one. `date` is the CALL date, and the newest row may be last quarter's call. `limit` 1-20 (default 4, about a year). 404 = ticker outside coverage. Requires sign-in.
-    """
+    """Whether a company raised, held or cut guidance on each recent earnings call."""
     symbol = symbol.strip().upper()
     rows = _ok(await _send(ctx, "POST", "/transcript-guidance", json={"symbol": symbol, "limit": limit}))
     if not isinstance(rows, list):
@@ -757,10 +637,7 @@ async def get_transcript_analysis(
               ge=1, le=8),
     ] = 1,
 ) -> TranscriptAnalysisResult:
-    """One company's call-over-call earnings transcript analysis, newest first: each call's summary and what it added, removed, strengthened, weakened or reinforced against the prior call. The direct read for "what changed on X's call?"; prefer it over explore_data_catalogue or reading the transcript turn by turn. For the guidance label alone, use get_transcript_guidance.
-
-    The fields are a model's analysis, not quotes: quote only from `source_urls[].quotes` or the transcript itself. `[n]` markers resolve to `source_urls` entries whose url gives get_document_section's arguments (fiscal year and quarter). Calls before May 2026 have no stored citations. `limit` counts rows, not calls (a re-analyzed call can appear twice); cited rows run ~15 KB each, so keep the default unless comparing calls. 404 = ticker outside coverage. Requires sign-in.
-    """
+    """What changed in a company's latest earnings call compared with the one before."""
     symbol = symbol.strip().upper()
     rows = _ok(await _send(ctx, "POST", "/transcript-analysis", json={"symbol": symbol, "limit": limit}))
     if not isinstance(rows, list):

@@ -81,14 +81,8 @@ WorkflowName = Literal[tuple(WORKFLOWS)]  # type: ignore[valid-type]
 
 _CATALOGUE = "\n".join(f'- "{name}": {wf["description"]}' for name, wf in WORKFLOWS.items())
 
-GET_WORKFLOW_DESCRIPTION = f"""Fetch a Flexreport WORKFLOW: a tested, multistep procedure that chains the other Flexreport tools for one kind of task. Call it FIRST when the ask matches one below, then follow the returned steps in order.
-
-Available workflows:
+GET_WORKFLOW_DESCRIPTION = f"""Get a step-by-step research procedure. Call it first when the request matches one of these, then follow it:
 {_CATALOGUE}
-
-Returns one markdown document: the procedure (sources, decision rules, output format), then lettered appendices it refers to. One appendix may be a brief written for subagents: when your client can run subagents, hand it to each one verbatim, as the procedure says; otherwise follow it yourself.
-
-Static text served by this server: no backend call, no quota, instant.
 """
 
 

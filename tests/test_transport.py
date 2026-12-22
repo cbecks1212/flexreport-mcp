@@ -138,7 +138,7 @@ def _has_title(schema) -> bool:
 
 
 def test_default_tool_list_is_lean(http, monkeypatch):
-    """The directory reads /mcp: no outputSchema, no pydantic titles (250 KB listing cap)."""
+    """The directory reads /mcp: no outputSchema, no pydantic titles (120 KB cap)."""
     tools = _rpc(http, monkeypatch, "/mcp", "tools/list")["tools"]
     assert tools and not [t["name"] for t in tools if t.get("outputSchema")]
     assert not [t["name"] for t in tools if _has_title(t["inputSchema"])]
@@ -182,11 +182,9 @@ def test_unstructured_result_carries_its_guide_as_a_text_block(http, monkeypatch
 
 
 def test_directory_listing_fits_the_budget(http, monkeypatch):
-    """Anthropic's directory: listing text + tool list <= 250 KB. Keep headroom for the form text."""
-    from pathlib import Path
-
+    """Anthropic's directory reads at most 120 KB of tools. Keep headroom, and keep descriptions short."""
     tools = _rpc(http, monkeypatch, "/mcp", "tools/list")["tools"]
     size = len(json.dumps(tools, separators=(",", ":"), ensure_ascii=False).encode())
-    readme = len((Path(__file__).parent.parent / "README.md").read_bytes())
-    assert size + readme <= 225 * 1024, f"tool list {size // 1024} KB + README {readme // 1024} KB"
-    assert max(len(json.dumps(t).encode()) for t in tools) <= 100 * 1024
+    assert size <= 100_000, f"tool list is {size} bytes"
+    long = [t["name"] for t in tools if t["name"] != "get_workflow" and len(t["description"]) > 300]
+    assert not long, f"descriptions over 300 characters: {long}"

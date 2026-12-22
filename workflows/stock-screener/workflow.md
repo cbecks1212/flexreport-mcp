@@ -2,7 +2,7 @@
 name: stock-screener
 title: Stock screener: find new opportunities
 appendices: triage.md, worker.md
-description: Find new stock opportunities from live events crossing the wire (a pasted event, "what's moving", watching the stream) or an ad-hoc screen ("small-cap software with accelerating revenue", "pitch me new longs in industrials", "oversold quality large caps"). Also for idea-shaped questions about today's flow ("any upgrades that point to an idea?", "anything actionable in today's earnings?") and for "is this event an opportunity?". A multistep screener: source candidates, triage them, research the survivors one symbol at a time, rank them Pursue / Watch / Pass. The rankings are general information, not investment advice.
+description: Find and rank stock ideas from today's events or a screen. Not investment advice.
 ---
 
 # Stock screener

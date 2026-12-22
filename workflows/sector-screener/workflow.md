@@ -2,7 +2,7 @@
 name: sector-screener
 title: Sector screener: top-down ideas from the macro backdrop
 appendices: sector-map.md
-description: Top-down screen from the macro regime to sectors to stocks. For "which sectors should I overweight?", "what does the macro backdrop favour?", "top-down ideas", "where should I be positioned given rates and inflation?". Reads the macro regime pillar by pillar, scores the 11 sectors on macro fit, price, participation, earnings breadth and valuation, rates them Overweight / Neutral / Underweight (with beta, realized volatility, hedge fund positioning, analyst upgrades / downgrades, forward consensus growth, earnings-call themes and Fed tone as context), then screens for stocks inside the favoured sectors with the stock-screener's research loop. The rankings are general information, not investment advice.
+description: Top-down ideas: rank sectors from the economic backdrop, then pick stocks. Not investment advice.
 ---
 
 # Sector screener

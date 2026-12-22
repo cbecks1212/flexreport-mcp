@@ -25,8 +25,7 @@ Pillar = Literal[
 
 PillarsRequired = Annotated[
     list[Pillar],
-    Field(description="One or more macro pillars, e.g. [\"rates_curve\", \"inflation\"]. Pass all 13 for the "
-                      "whole backdrop.", min_length=1),
+    Field(description='Areas of the economy to include.', min_length=1),
 ]
 
 _DATE_PATTERN = r"^\d{4}-\d{2}-\d{2}$"
@@ -77,25 +76,18 @@ async def get_macro_signals(
     pillar: PillarsRequired,
     series_id: Annotated[
         Optional[list[str]],
-        Field(description="Only these FRED series IDs in non_derived, e.g. [\"DGS10\"]. Look them up with "
-                          "fred_lookup first. Does not filter derived."),
+        Field(description='Only these series, from fred_lookup.'),
     ] = None,
     signal_key: Annotated[
         Optional[list[str]],
-        Field(description="Only these derived signals in derived; does not filter non_derived. The keys are: "
-                          "breakeven_10y, credit_spread_baa_aaa, credit_spread_baa_ust, dollar_index, "
-                          "financial_conditions, jobless_claims, policy_uncertainty, real_10y, real_fed_funds, "
-                          "term_spread_10y_ff, vix_level. Never guess another key."),
+        Field(description='Only these signals.'),
     ] = None,
     limit: Annotated[
         int,
-        Field(description="non_derived rows to return (1-250, default 100). Does not cap derived.", ge=1, le=250),
+        Field(description='Maximum rows (default 100).', ge=1, le=250),
     ] = 100,
 ) -> MacroSignalsResult:
-    """A 360-degree view of macro conditions in the given pillars: Flexreport's derived signals (spreads, real rates, breakevens, volatility) for the regime, plus the latest reading of each live FRED series (growth, jobs, inflation, housing, commodities, ...) as the evidence, each with recent changes and where it sits against its own history. For "what does the macro backdrop look like?", "are real rates rising?", "how tight is labor?".
-
-    `pillar` is required (pass all 13 for the whole backdrop). `series_id` narrows the FRED rows (look IDs up with fred_lookup, never guess); `signal_key` narrows the derived signals; `limit` (1-250, default 100) caps the FRED rows. Read the derived regime first, but never rest a conclusion on it alone. An empty result is valid (`note` explains). Requires sign-in; counts toward plan quota. The result carries a `guide` to the fields.
-    """
+    """Current economic conditions, such as rates, inflation and jobs."""
     body: dict[str, Any] = {"pillar": list(dict.fromkeys(pillar))}
     ids = [s.strip().upper() for s in series_id or [] if s.strip()]
     if ids:
@@ -136,6 +128,12 @@ async def get_macro_signals(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Look Up FRED Series", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""Returns {"filters", "count", "rows", "note"}. A row is {series_id, title, frequency,
+units, seasonal_adjustment, popularity, observation_start, observation_end, pillar,
+is_live}. Only is_live series appear in get_macro_signals' non_derived;
+get_fred_series_data reads any of them.
+
+An empty result is a valid answer, not an error: `note` is set only then.""")
 async def fred_lookup(
     ctx: Context,
     series_name: Annotated[
@@ -144,18 +142,7 @@ async def fred_lookup(
     ] = None,
     limit: Annotated[int, Field(description="Rows to return (1-250, default 50).", ge=1, le=250)] = 50,
 ) -> FredLookupResult:
-    """Search the FRED series Flexreport carries by name. Call it before passing series_id to get_macro_signals or get_fred_series_data; never guess a FRED ID.
-
-    Returns {"filters", "count", "rows", "note"}. A row is {series_id, title, frequency,
-    units, seasonal_adjustment, popularity, observation_start, observation_end, pillar,
-    is_live}. Only is_live series appear in get_macro_signals' non_derived;
-    get_fred_series_data reads any of them.
-
-    An empty result is a valid answer, not an error: `note` is set only then. A 401 means
-    the sign-in expired (your MCP client re-runs OAuth). A 429 means the rate limit or the
-    plan quota was hit. Requires auth (your MCP client attaches the OAuth bearer
-    automatically); counts toward plan quota.
-    """
+    """Search for an economic data series and get its ID."""
     params: dict[str, Any] = {}
     if series_name and series_name.strip():
         params["series_name"] = series_name.strip()
@@ -170,6 +157,18 @@ async def fred_lookup(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Fed Speech Signals", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""Returns {"filters", "count", "rows", "note"}. A row is {run_date, kind, topic_name,
+period_before, period_after, metric, share_recent, stance_change, headline, finding,
+before_summary, after_summary, quote, sources}.
+- The first row is the hawkish/dovish stance shift across all monetary-policy and
+  inflation themes (kind 'stance shift'): the mean stance on a -2 (dovish) to +2
+  (hawkish) scale, period_before vs period_after, described in metric.
+- Then come the themes gaining share (kind starts 'emerging'), then those losing share
+  (kind starts 'fading'), up to limit each, largest change first.
+- Each row has a headline, a finding, before/after summaries, a verbatim quote and the
+  source speech URLs (sources). run_date says when it was computed (quarterly): quote it.
+
+An empty result is a valid answer, not an error: `note` is set only then.""")
 async def get_fed_speech_signals(
     ctx: Context,
     limit: Annotated[
@@ -178,24 +177,7 @@ async def get_fed_speech_signals(
               ge=1, le=10),
     ] = 2,
 ) -> FedSpeechSignalsResult:
-    """The latest quarterly read of Fed speeches and testimony: is the Fed turning hawkish or dovish, and which themes are officials talking about more or less. It is the narrative counterpart to get_macro_signals' data.
-
-    Returns {"filters", "count", "rows", "note"}. A row is {run_date, kind, topic_name,
-    period_before, period_after, metric, share_recent, stance_change, headline, finding,
-    before_summary, after_summary, quote, sources}.
-    - The first row is the hawkish/dovish stance shift across all monetary-policy and
-      inflation themes (kind 'stance shift'): the mean stance on a -2 (dovish) to +2
-      (hawkish) scale, period_before vs period_after, described in metric.
-    - Then come the themes gaining share (kind starts 'emerging'), then those losing share
-      (kind starts 'fading'), up to limit each, largest change first.
-    - Each row has a headline, a finding, before/after summaries, a verbatim quote and the
-      source speech URLs (sources). run_date says when it was computed (quarterly): quote it.
-
-    An empty result is a valid answer, not an error: `note` is set only then. A 401 means
-    the sign-in expired (your MCP client re-runs OAuth). A 429 means the rate limit or the
-    plan quota was hit. Requires auth (your MCP client attaches the OAuth bearer
-    automatically); counts toward plan quota.
-    """
+    """Whether recent Fed speeches lean hawkish or dovish, and the main themes."""
     params: dict[str, Any] = {"limit": limit}
     rows = _macro_rows(
         await _send(ctx, "GET", "/fed-speech-signals", params=params),
@@ -207,6 +189,12 @@ async def get_fed_speech_signals(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get FRED Series Data", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""Returns {"filters", "metadata", "count", "observations", "note"}.
+- metadata is {series_id, title, frequency, units, seasonal_adjustment,
+  observation_start, observation_end, notes, rolling_window, rolling_average}.
+- Each observation is {series_id, date, value, rolling_average}: value is the raw
+  reading in metadata.units; rolling_average is a trailing mean whose window comes from
+  the series frequency (metadata.rolling_window). Say which one you are quoting.""")
 async def get_fred_series_data(
     ctx: Context,
     series_id: Annotated[
@@ -220,24 +208,7 @@ async def get_fred_series_data(
         Optional[str], Field(description="Inclusive end date, YYYY-MM-DD. Omit for the latest observation.", pattern=_DATE_PATTERN)
     ] = None,
 ) -> FredSeriesDataResult:
-    """One FRED series' history: its metadata plus dated observations. Use it to chart a series or to see how a non_derived reading in get_macro_signals got there.
-
-    Get series_id from fred_lookup first; never guess it. Pass start_date / end_date to keep
-    the payload small: a daily series over its whole life is thousands of rows.
-
-    Returns {"filters", "metadata", "count", "observations", "note"}.
-    - metadata is {series_id, title, frequency, units, seasonal_adjustment,
-      observation_start, observation_end, notes, rolling_window, rolling_average}.
-    - Each observation is {series_id, date, value, rolling_average}: value is the raw
-      reading in metadata.units; rolling_average is a trailing mean whose window comes from
-      the series frequency (metadata.rolling_window). Say which one you are quoting.
-
-    A range with no observations is a valid answer, not an error: observations is empty,
-    `note` says so, and metadata may be null. A 404 / 422 means an unknown series_id or a bad
-    date. A 401 means the sign-in expired (your MCP client re-runs OAuth). A 429 means the
-    rate limit or the plan quota was hit. Requires auth (your MCP client attaches the OAuth
-    bearer automatically); counts toward plan quota.
-    """
+    """History of one economic data series."""
     if not series_id.strip():
         raise ToolError("series_id is blank: pass a FRED series ID from fred_lookup.")
     body: dict[str, Any] = {"series_id": series_id.strip().upper()}

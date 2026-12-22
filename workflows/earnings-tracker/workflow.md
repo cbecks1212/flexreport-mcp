@@ -2,7 +2,7 @@
 name: earnings-tracker
 title: Earnings tracker: follow companies through their earnings cycle
 appendices: schedule.md, worker.md
-description: Track one or more companies through an earnings cycle: the print, the 8-K and deck, the call, the 10-Q. Flexreport runs the tracker as a saved schedule that watches the live stream around each announcement and emails every update as it lands. For "track X's earnings", "keep me posted on X's report", "set up earnings alerts for ...", "which of next week's reporters should I track?".
+description: Track companies through earnings and email updates as they arrive.
 ---
 
 # Earnings tracker

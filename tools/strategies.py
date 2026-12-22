@@ -6,7 +6,7 @@ from mcp.server.fastmcp import Context
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from core import mcp, _send, _ok
+from core import _ok, _send, guide, mcp
 from schemas.strategies import (
     OptimizeAccepted,
     OptimizeResult,
@@ -32,32 +32,7 @@ async def optimize_portfolio_default(
     ],
     risk_tolerance: RiskTolerance = None,
 ) -> OptimizeResult:
-    """Build a risk-optimized portfolio from a list of tickers — fast, synchronous, no LLM.
-
-    THE DEFAULT optimizer route. Returns the result directly and almost instantly
-    (no task id, no polling). Reach for `optimize_portfolio` instead only when you
-    explicitly want the slower LLM-curated variant layered on top of the optimizers.
-
-    Symbols are validated against the covered universe; unsupported tickers come back
-    in `missing`, and in-universe tickers with too little price history come back in
-    `dropped`.
-
-    No auth required (public endpoint).
-
-    Synchronous. Returns:
-      {"status": "OK",  # or "SKIPPED"/"EMPTY" when too few usable symbols remain
-       "holdings": [{"symbol", "source_strategies", "summary", "conviction_level"}, ...],
-       "optimizer_results": {"mvo": {...weights+diagnostics}, "hrp": {...}, "mcvar": {...}},
-       "risk_profiles": {"profiles": [...], "recommended": "..."},  # present only when status == "OK"
-       "dropped": [...],   # in-universe but insufficient price history
-       "missing": [...],   # not in the covered universe
-      "notice": "..."}    # not-investment-advice notice
-
-    Not investment advice: every user gets the same output, which does not consider
-    their finances, goals or risk. The result's `notice` says so and states that
-    Flexreport is not paid to promote and holds no positions in what it covers; pass
-    it on with any answer built from this result.
-    """
+    """Suggest portfolio weights for a list of stocks. Instant. Not investment advice."""
     return OptimizeResult.model_validate(_ok(await _send(
         ctx, "POST", "/optimize-symbols-non-llm",
         json={
@@ -80,22 +55,7 @@ async def optimize_portfolio(
         Field(description="Result channel: \"dashboard\" (returned via get_task_status) or \"email\"."),
     ] = "dashboard",
 ) -> OptimizeAccepted:
-    """Build a risk-optimized portfolio from a non-empty list of tickers.
-
-    Scores `symbols` with the multi-signal scorer, LLM-curates, and risk-optimizes.
-
-    Rate-limited to 10/hour
-    per user server-side.
-
-    Asynchronous: returns {"task_id": ..., "status": "PENDING", "supported": [...],
-    "not_supported": [...]}. Poll `task_id` with `get_task_status` until SUCCESS.
-    With `delivery="email"` the finished result is also emailed to the signed-in user.
-
-    Not investment advice: the weights are the same model output any user would get
-    for these tickers and do not consider the user's finances, goals or risk. Say so
-    when presenting them; Flexreport is not paid to promote and holds no positions in
-    what it covers.
-    """
+    """Suggest portfolio weights using an AI review of the stocks. Slower, limit 10 per hour. Not investment advice."""
     return _ok(await _send(
         ctx, "POST", "/optimize-symbols",
         json={
@@ -107,6 +67,10 @@ async def optimize_portfolio(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Stock Picks", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""Returns `picks`, the holdings selected for the most recent rebalance date — the names
+the backend's strategies are currently positioned in. Each pick is a record (ticker,
+strategy, weight, rebalance date, and related fields; values are strings).
+Synchronous and read-only — no auth required.""")
 async def get_stock_picks(
     ctx: Context,
     strategy_name: Annotated[
@@ -115,24 +79,7 @@ async def get_stock_picks(
                           "\"value_quality\"); omit for picks across all strategies."),
     ] = None,
 ) -> StockPicksResult:
-    """Fetch the latest LLM-selected stock picks (current rebalance holdings) — model signals, not advice.
-
-    Returns `picks`, the holdings selected for the most recent rebalance date — the names
-    the backend's strategies are currently positioned in. Each pick is a record (ticker,
-    strategy, weight, rebalance date, and related fields; values are strings).
-    Synchronous and read-only — no auth required.
-
-    Each holding also carries a CURRENT-BASKET YTD view: `ytd_return` (that stock's
-    Jan 1 -> now price return) and the strategy-level weighted `basket_ytd_return`.
-    For how the strategies have ACTUALLY performed since inception (the realized track
-    record of the book as held), use `get_strategy_performance_summary` /
-    `get_strategy_track_record` instead.
-
-    Not investment advice: every user gets the same output, which does not consider
-    their finances, goals or risk. The result's `notice` says so and states that
-    Flexreport is not paid to promote and holds no positions in what it covers; pass
-    it on with any answer built from this result.
-    """
+    """Flexreport's current model stock picks. Not investment advice."""
     params = {"strategy_name": strategy_name} if strategy_name else None
     picks = _ok(await _send(
         ctx, "GET", "/get-stock-picks", params=params, require_auth=False
@@ -155,26 +102,7 @@ async def get_strategy_performance_summary(
         Field(description="Dollar amount assumed invested at inception; scales growth_strategy / growth_sp."),
     ] = 1.0,
 ) -> StrategyPerformanceSummaryResult:
-    """Leaderboard of since-inception performance vs the S&P 500 for all strategy books.
-
-    THE first stop for "how are the stock picks / strategies performing?". Returns
-    `strategies`, one headline row per book — the four strategies plus the pooled optimized book — sorted
-    by excess return over the S&P 500: {strategy_name, display_name, inception_date,
-    since_inception_return, sp_since_inception, excess_since_inception,
-    annualized_return, max_drawdown, sharpe, sp_sharpe, ytd_return, growth_strategy,
-    growth_sp, days_tracked}.
-
-    growth_strategy / growth_sp = what `amount` invested at inception would be worth in
-    the strategy vs the S&P 500.
-
-    Drill into one book's full daily series with `get_strategy_track_record`, or its
-    per-trade adds/drops with `get_strategy_swaps`.
-
-    Not investment advice: every user gets the same output, which does not consider
-    their finances, goals or risk. The result's `notice` says so and states that
-    Flexreport is not paid to promote and holds no positions in what it covers; pass
-    it on with any answer built from this result.
-    """
+    """How each Flexreport stock strategy has performed against the S&P 500. Not investment advice."""
     rows = _ok(await _send(
         ctx, "GET", "/get-strategy-performance-summary",
         params={"amount": amount},
@@ -183,6 +111,13 @@ async def get_strategy_performance_summary(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Strategy Track Record", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""Returns the realized performance of the book as actually held — chartable series
+plus headline stats: {strategy_name, book, inception_date, amount_invested,
+summary: {since_inception_return, sp_since_inception, excess_since_inception,
+annualized_return, max_drawdown, sharpe, sp_sharpe, ytd_return, growth_strategy,
+growth_sp, days_tracked, last_date},
+series: [{date, strategy_cumulative, benchmark_cumulative, excess, strategy_ytd,
+growth_strategy, growth_sp, sharpe_expanding, holdings_count}, ...]}.""")
 async def get_strategy_track_record(
     ctx: Context,
     strategy_name: Annotated[
@@ -197,27 +132,7 @@ async def get_strategy_track_record(
         float, Field(description="Dollar amount assumed invested at inception; scales the growth-of-$ fields.")
     ] = 1.0,
 ) -> StrategyTrackRecordResult:
-    """Since-inception daily track record vs the S&P 500 for ONE strategy book.
-
-    Returns the realized performance of the book as actually held — chartable series
-    plus headline stats: {strategy_name, book, inception_date, amount_invested,
-    summary: {since_inception_return, sp_since_inception, excess_since_inception,
-    annualized_return, max_drawdown, sharpe, sp_sharpe, ytd_return, growth_strategy,
-    growth_sp, days_tracked, last_date},
-    series: [{date, strategy_cumulative, benchmark_cumulative, excess, strategy_ytd,
-    growth_strategy, growth_sp, sharpe_expanding, holdings_count}, ...]}.
-
-    The Sharpe series is expanding-window and annualized (rf=0).
-
-    Backend returns 404 when the chosen book has no performance history yet. For the
-    cross-book leaderboard use `get_strategy_performance_summary`; for the current
-    holdings themselves use `get_stock_picks`.
-
-    Not investment advice: every user gets the same output, which does not consider
-    their finances, goals or risk. The result's `notice` says so and states that
-    Flexreport is not paid to promote and holds no positions in what it covers; pass
-    it on with any answer built from this result.
-    """
+    """Daily performance history of one strategy against the S&P 500. Not investment advice."""
     return StrategyTrackRecordResult.model_validate(_ok(await _send(
         ctx, "GET", "/get-strategy-track-record",
         params={"strategy_name": strategy_name, "book": book, "amount": amount},
@@ -225,33 +140,18 @@ async def get_strategy_track_record(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Strategy Swap Ledger", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""Returns {strategy_name,
+trades: [{symbol, action, event_date, window_end, still_open, name_return,
+sp_return, excess}, ...] (newest first),
+summary: {n_adds, n_drops, avg_add_excess_vs_sp, avg_drop_foregone_excess_vs_sp,
+net_swap_value_add}}.""")
 async def get_strategy_swaps(
     ctx: Context,
     strategy_name: Annotated[
         StrategyBook, Field(description="One of the four strategies, or \"pooled\" (the pooled optimized book).")
     ],
 ) -> StrategySwapsResult:
-    """Per-trade swap ledger (adds/drops) vs the S&P 500 for ONE strategy book.
-
-    Answers "were the individual trades good?": across consecutive weekly rebalances,
-    an ADD is a name newly selected and a DROP a name removed. Each ADD is measured
-    from entry to its exit (or the latest close if still held); each DROP is the
-    FOREGONE return from its exit to the latest close. Both are compared to the S&P
-    500 over the same window.
-
-    Returns {strategy_name,
-    trades: [{symbol, action, event_date, window_end, still_open, name_return,
-    sp_return, excess}, ...] (newest first),
-    summary: {n_adds, n_drops, avg_add_excess_vs_sp, avg_drop_foregone_excess_vs_sp,
-    net_swap_value_add}}.
-
-    For the book-level return series use `get_strategy_track_record`.
-
-    Not investment advice: every user gets the same output, which does not consider
-    their finances, goals or risk. The result's `notice` says so and states that
-    Flexreport is not paid to promote and holds no positions in what it covers; pass
-    it on with any answer built from this result.
-    """
+    """Stocks a strategy added or dropped, and how each did afterwards. Not investment advice."""
     return StrategySwapsResult.model_validate(_ok(await _send(
         ctx, "GET", "/get-strategy-swaps",
         params={"strategy_name": strategy_name},

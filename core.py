@@ -102,7 +102,7 @@ class _ClientMarker:
 
 
 # Lean tool list by default (Anthropic directory review, 2026-12: listing text plus the
-# tool list must fit in 250 KB). The default tools/list leaves out each tool's
+# tool list must stay under 120 KB). The default tools/list leaves out each tool's
 # outputSchema and pydantic's auto-generated "title" keys. Results are unchanged: the
 # schemas/ models still shape and validate every result, and structuredContent is still
 # sent (MCP allows it without an advertised schema). /mcp?schemas=full lists the full
@@ -116,6 +116,11 @@ def _strip_titles(schema: Any) -> Any:
         return [_strip_titles(v) for v in schema]
     if not isinstance(schema, dict):
         return schema
+    options = schema.get("anyOf")
+    if isinstance(options, list) and len(options) == 2 and {"type": "null"} in options and "default" in schema:
+        if schema["default"] is None:
+            plain = next(o for o in options if o != {"type": "null"})
+            schema = {**plain, **{k: v for k, v in schema.items() if k not in ("anyOf", "default")}}
     out = {}
     for key, value in schema.items():
         if key == "title" and isinstance(value, str):
@@ -130,7 +135,7 @@ def _strip_titles(schema: Any) -> Any:
 # Reading guides. A tool's description says what it does and when to call it; how to
 # read its result and which call comes next rides on the result itself (a `guide` key
 # in a structured result, an extra text block otherwise), so the guidance reaches the model when it is needed and costs nothing in
-# the tool list (Anthropic directory review, 2026-12: 250 KB listing cap).
+# the tool list (Anthropic directory review, 2026-12: 120 KB tool list cap).
 GUIDES: dict[str, str] = {}
 
 
