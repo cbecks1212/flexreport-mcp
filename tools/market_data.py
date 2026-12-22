@@ -10,7 +10,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from core import mcp, _send, _ok
+from core import _ok, _send, guide, mcp
 from schemas.api_options import MarketCap, Sector
 from schemas.market_data import (
     AftermarketResult,
@@ -35,6 +35,8 @@ _SignalFlag = Annotated[Optional[bool], Field(description="Filter on this stored
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Technical Indicator Data", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""Returns `rows`, one record per trading day ordered by date (columns beyond
+date/symbol/close vary by indicator), or an empty list when there's no data in the range.""")
 async def get_technical_indicator_data(
     ctx: Context,
     symbol: Annotated[str, Field(description="Covered ticker, e.g. \"AAPL\" (see list_options(\"tickers\")).")],
@@ -42,16 +44,7 @@ async def get_technical_indicator_data(
     start_date: Annotated[str, Field(description="Inclusive start date, YYYY-MM-DD.", pattern=r"^\d{4}-\d{2}-\d{2}$")],
     end_date: Annotated[str, Field(description="Inclusive end date, YYYY-MM-DD.", pattern=r"^\d{4}-\d{2}-\d{2}$")],
 ) -> TechnicalIndicatorResult:
-    """Fetch a historical technical-indicator series for a symbol over a date range.
-
-    Call `list_options("technical_indicators")` first for valid indicator names. An
-    unknown symbol returns 404 and an unknown indicator returns 400 listing valid values.
-
-    Returns `rows`, one record per trading day ordered by date (columns beyond
-    date/symbol/close vary by indicator), or an empty list when there's no data in the range.
-
-    Requires auth (your MCP client attaches the OAuth bearer automatically).
-    """
+    """Daily history of one technical indicator for one stock."""
     rows = _ok(await _send(
         ctx, "GET", "/technical-indicator-endpoint",
         params={
@@ -65,6 +58,12 @@ async def get_technical_indicator_data(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Technical Snapshot", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""Returns the endpoint's response as is: {"rows", "not_covered"}. A row is {symbol,
+sector, industry, marketcap_type, as_of_date, close} plus the requested indicator
+columns.
+- is_50_sma_higher / is_200_sma_higher are TRUE when that SMA is ABOVE the close, i.e.
+  the price is BELOW its average. Do not read them as "price above SMA".
+- not_covered lists requested symbols with no snapshot row.""")
 async def get_technical_snapshot(
     ctx: Context,
     symbols: Annotated[
@@ -74,15 +73,15 @@ async def get_technical_snapshot(
     ] = None,
     sectors: Annotated[
         Optional[list[_Sector]],
-        Field(description="Only these sectors, e.g. [\"Technology\", \"Energy\"]. Omit for all 11."),
+        Field(description='Sectors to include. Omit for all.'),
     ] = None,
     marketcap_types: Annotated[
         Optional[list[_MarketCapType]],
-        Field(description="Only these market-cap buckets, e.g. [\"Large-cap\", \"Mega-cap\"]. Omit for all five."),
+        Field(description='Company size groups. Omit for all.'),
     ] = None,
     sp_index: Annotated[
         Optional[bool],
-        Field(description="true = only S&P 500 members; false = only non-members. Omit for both."),
+        Field(description='true: S&P 500 only. false: all others. Omit for both.'),
     ] = None,
     indicators: Annotated[
         Optional[list[SnapshotIndicator]],
@@ -100,37 +99,7 @@ async def get_technical_snapshot(
               ge=1, le=500),
     ] = None,
 ) -> TechnicalSnapshotResult:
-    """Latest daily technical indicators for many symbols in one call, or a screen of the universe by sector, market cap, S&P 500 membership and stored signal flags.
-
-    Use this for the latest values across several symbols, or to screen. Use
-    get_technical_indicator_data only for one symbol's history over a date range, or for
-    symbols listed in `not_covered`. Do not loop get_technical_indicator_data over symbols
-    or indicators to get latest values.
-
-    Every argument is optional; unset ones are left out of the request. Filters given
-    together are ANDed. The signal flags (price_above_50_sma, price_above_200_sma,
-    sma_50_above_200, rsi_overbought, rsi_oversold, macd_buy) filter on flags stored with
-    the snapshot, e.g. rsi_oversold=true for oversold names.
-
-    `indicators` picks the columns: sma, ema, rsi, macd, bollinger_bands, adx, atr, obv,
-    stoch, mfi, cci, mom, roc, willr, sar, aroon. Omitted, the server returns sma, rsi,
-    macd, atr, obv.
-
-    Rows are largest market cap first, up to `limit` (server default 50, max 500). When
-    passing `symbols`, set `limit` to at least the number of symbols passed, or the
-    smallest names are cut.
-
-    Returns the endpoint's response as is: {"rows", "not_covered"}. A row is {symbol,
-    sector, industry, marketcap_type, as_of_date, close} plus the requested indicator
-    columns.
-    - is_50_sma_higher / is_200_sma_higher are TRUE when that SMA is ABOVE the close, i.e.
-      the price is BELOW its average. Do not read them as "price above SMA".
-    - not_covered lists requested symbols with no snapshot row.
-
-    A 422 means an argument failed validation. A 401 means the sign-in expired (your MCP
-    client re-runs OAuth). A 429 means the rate limit or the plan quota was hit. Requires
-    auth (your MCP client attaches the OAuth bearer automatically); counts toward plan quota.
-    """
+    """Latest technical indicators for many stocks at once, or screen for stocks by sector, size or signal."""
     body: dict[str, Any] = {}
     if symbols:
         body["symbols"] = symbols
@@ -171,6 +140,9 @@ async def get_technical_snapshot(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Quotes", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""Returns {as_of, delay_status, quotes, errors}. A quote is {event, symbol, price,
+change, change_percent, volume, timestamp, delay_status}; fields not requested are
+left out.""")
 async def get_quotes(
     ctx: Context,
     symbols: Annotated[
@@ -183,25 +155,7 @@ async def get_quotes(
         Field(description="Quote fields to return: price, change, change_percent, volume, timestamp. Omit for all."),
     ] = None,
 ) -> QuotesResult:
-    """Current price and change vs the prior close for up to 25 US/UK tickers in one call.
-
-    Use this for "quote X", "price of X" or "how is X trading". `delay_status` says
-    whether the quotes are real time, delayed or closed (closed = the last session's
-    final quote). Every requested symbol comes back in either `quotes` or `errors`, the
-    latter with a reason. UK .L prices are in pence.
-
-    To keep watching prices live ("stream / watch / live quotes"), use stream_quotes
-    instead. For history use
-    get_technical_indicator_data (daily) or detect_intraday_outlier_jumps (today's tape).
-
-    Returns {as_of, delay_status, quotes, errors}. A quote is {event, symbol, price,
-    change, change_percent, volume, timestamp, delay_status}; fields not requested are
-    left out.
-
-    A 422 means an argument failed validation. A 401 means the sign-in expired (your MCP
-    client re-runs OAuth). A 429 means the rate limit or the plan quota was hit. Requires
-    auth (your MCP client attaches the OAuth bearer automatically); counts toward plan quota.
-    """
+    """Current price and daily change for up to 25 US or UK stocks."""
     body: dict[str, Any] = {"symbols": symbols}
     if fields:
         body["fields"] = fields
@@ -236,20 +190,7 @@ async def detect_intraday_outlier_jumps(
                           "lower = more sensitive.", gt=0),
     ] = 2.0,
 ) -> IntradayOutlierResult:
-    """Live look at TODAY's intraday tape, flagging outlier price jumps.
-
-    Pulls today's intraday bars for `symbol` (US/Eastern trading day) live at the given
-    `frequency` and flags each bar whose move is a statistical outlier versus the stock's
-    own daily-return volatility — i.e. bars where |z-score| of the move exceeds
-    `zscore_threshold`. Use it for a quick "is the stock making an abnormal intraday move
-    right now?" read.
-
-    Synchronous — returns the flagged bars directly (no task id to poll). Returns a
-    404-style error if no intraday data is available yet (e.g. before the market opens or
-    for an uncovered symbol).
-
-    Requires auth (your MCP client attaches the OAuth bearer automatically).
-    """
+    """Find unusually large price moves in a stock today."""
     return _ok(await _send(
         ctx, "GET", "/detect-intraday-outlier-jumps",
         params={"symbol": symbol, "frequency": frequency, "zscore_threshold": zscore_threshold},
@@ -257,6 +198,12 @@ async def detect_intraday_outlier_jumps(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Get Aftermarket Data", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""Returns the extended-hours bars the backend has captured for `symbols` — one row per
+symbol per 15-minute bar, 16:00-20:00 ET, ordered by symbol then bar time DESC (so the
+first row per symbol is the latest bar). This is the recorded aftermarket tape, NOT a
+live feed; it is polled every 15 minutes from 16:30 ET through the evening, so a bar
+can lag the wall clock by up to ~15 minutes. For a live intraday read of the regular
+session use `detect_intraday_outlier_jumps` instead.""")
 async def get_aftermarket_data(
     ctx: Context,
     symbols: Annotated[
@@ -274,22 +221,7 @@ async def get_aftermarket_data(
                           "Omit for 23:59:59 today ET."),
     ] = None,
 ) -> AftermarketResult:
-    """Query STORED after-hours 15-minute bars (open/high/low/close/volume) for symbols.
-
-    Returns the extended-hours bars the backend has captured for `symbols` — one row per
-    symbol per 15-minute bar, 16:00-20:00 ET, ordered by symbol then bar time DESC (so the
-    first row per symbol is the latest bar). This is the recorded aftermarket tape, NOT a
-    live feed; it is polled every 15 minutes from 16:30 ET through the evening, so a bar
-    can lag the wall clock by up to ~15 minutes. For a live intraday read of the regular
-    session use `detect_intraday_outlier_jumps` instead.
-
-    Leave both datetimes off for "today's aftermarket tape". An empty `bars` list means no
-    bars were captured in the window (e.g. before 16:30 ET, or on a non-trading day) — not
-    an error.
-
-    Requires auth (your MCP client attaches the OAuth bearer automatically). Rate-limited
-    to 300/minute per user server-side.
-    """
+    """After-hours price bars for US stocks, updated every 15 minutes."""
     body: dict[str, Any] = {"symbols": symbols}
     if start_datetime:
         body["start_datetime"] = start_datetime
@@ -304,14 +236,7 @@ async def predict_earnings_move(
     ctx: Context,
     symbols: Annotated[list[str], Field(description="Tickers to score, e.g. [\"AAPL\", \"NVDA\"].", min_length=1)],
 ) -> EarningsMoveResult:
-    """
-    Predict how big a stock's move will be when it next reports earnings. For each symbol, returns
-    its next earnings date (today or later) and `expected_move`: the expected absolute move of the
-    reaction session as a log return (0.05 is about 5%; size only, no direction). For context,
-    `hist_move_mean` / `hist_move_n` give the stock's own average reaction over its past reports and
-    how many reports that covers. Symbols with no scheduled report come back in
-    `no_upcoming_earnings_symbols`; uncovered tickers in `not_supported_symbols`.
-    """
+    """Estimate how far a stock may move at its next earnings report. Size only, not direction."""
     rows = _ok(await _send(
         ctx, "POST", "/predict-earnings-announcement-move", json={"symbols" : symbols }
     ))
@@ -331,6 +256,8 @@ async def predict_earnings_move(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="List Earnings Announcements", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""Returns `announcements` (empty list when nothing matches); values are strings and
+"nan" means not available yet.""")
 async def list_earnings_announcements(
     ctx: Context,
     start_date: Annotated[
@@ -345,26 +272,13 @@ async def list_earnings_announcements(
     ] = None,
     symbols: Annotated[Optional[list[str]], Field(description="Limit to these tickers, e.g. [\"AAPL\",\"MSFT\"].")] = None,
     industry: Annotated[Optional[list[str]], Field(description="Industry values from list_sub_industries([...]).")] = None,
-    sector: Annotated[Optional[list[str]], Field(description="Sector values from list_options(\"sectors\").")] = None,
+    sector: Annotated[Optional[list[str]], Field(description='Sector to include.')] = None,
     market_cap: Annotated[
         Optional[list[str]],
         Field(description="Market-cap buckets: \"Small-cap\", \"Medium-cap\", \"Large-cap\", \"Mega-cap\"."),
     ] = None,
 ) -> EarningsAnnouncementsResult:
-    """List scheduled earnings announcements within a date window, Flexreport names only.
-
-    Omit both dates for "who reports today". Results are restricted to Flexreport's
-    covered universe, so symbols outside coverage are dropped silently.
-
-    The optional filters are AND-ed together. `sector`, `industry`, and `market_cap` are
-    validated against fixed enums server-side; invalid values return a 422, so source them
-    from the tools named in their descriptions rather than guessing.
-
-    Returns `announcements` (empty list when nothing matches); values are strings and
-    "nan" means not available yet.
-
-    Requires auth (your MCP client attaches the OAuth bearer automatically).
-    """
+    """List companies scheduled to report earnings in a date range."""
     body: dict[str, Any] = {}
     if start_date:
         body["start_date"] = start_date
@@ -384,6 +298,7 @@ async def list_earnings_announcements(
     return EarningsAnnouncementsResult(announcements=announcements)
 
 @mcp.tool(annotations=ToolAnnotations(title="Check Market Open Status", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""Returns `is_open`, a single boolean. An unknown exchange code is an error.""")
 async def is_market_open(
     ctx: Context,
     exchange: Annotated[
@@ -392,18 +307,7 @@ async def is_market_open(
                           "(not full names; case does not matter). NYSE is right for US equities."),
     ] = "NYSE",
 ) -> MarketOpenResult:
-    """Check whether an exchange is currently open — a cheap routing helper.
-
-    Returns `is_open`, a single boolean. An unknown exchange code is an error.
-
-    Use it to route between the market-hours tools: when the market is CLOSED,
-    extended-hours data lives in `get_aftermarket_data`;
-    when OPEN, `detect_intraday_outlier_jumps` gives the live intraday read.
-    No auth required.
-
-    Unsure which exchange a ticker trades on? `get_company_snapshot` returns an
-    `exchange` field whose value can be passed here as-is.
-    """
+    """Check whether a stock exchange is open now."""
     is_open = _ok(await _send(
         ctx, "GET", "/is-market-open", params={"exchange" : exchange}, require_auth=False
     ))

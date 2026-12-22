@@ -67,79 +67,55 @@ async def situate(
     ctx: Context,
     symbols: Annotated[
         Optional[list[str]],
-        Field(description="Tickers to situate, e.g. [\"MAR\"] (max 5; one backend call each, in parallel). "
-                          "Omit for the whole market.", max_length=5),
+        Field(description='Up to 5 tickers. Omit for the whole market.', max_length=5),
     ] = None,
     event_type: Annotated[
         Optional[str],
-        Field(description="WITH symbols: the realtime event type the question is about, e.g. \"financials_release\" "
-                          "for a 10-Q/10-K, \"ir_publication\" for a deck, \"8k_release\". Its card is returned even "
-                          "when it has no node in the window. Valid values: list_options(\"event_types\")."),
+        Field(description='Event type the question is about. Used with symbols.'),
     ] = None,
     card_types: Annotated[
         Optional[list[str]],
-        Field(description="WITH symbols: return cards only for these event types instead of every type present; "
-                          "entailed and relations shrink with them. E.g. [\"financials_release\"] with event_type. "
-                          "Same values as event_type (list_options(\"event_types\")); 13F cards are "
-                          "13f_new, 13f_exited, 13f_significant_position_change.",
+        Field(description='Only explain these event types.',
               max_length=20),
     ] = None,
     window_days: Annotated[
         Optional[int],
-        Field(description="WITH symbols: event-web look-back in days (default 14, max 90).", ge=1, le=90),
+        Field(description='Days to look back (default 14, max 90).', ge=1, le=90),
     ] = None,
     sections: Annotated[
         Optional[list[SituateSection]],
-        Field(description="WITH symbols: sections to return (default web, cards, relations, entailed). Add episodes "
-                          "for the episode definitions; informs_relations is the largest and least targeted."),
+        Field(description='Parts of the result to return.'),
     ] = None,
     include_fetch: Annotated[
         bool,
-        Field(description="WITH symbols: keep each web node's `fetch` hint (the follow-up call and, on data updates, "
-                          "a signed_query_url for get_signed_sql_drilldown). false shrinks the web 2-4x."),
+        Field(description='Include suggested follow-up calls.'),
     ] = True,
     event_types: Annotated[
         Optional[list[str]],
-        Field(description="NO symbols: the realtime event types the question is about, in the order named, e.g. "
-                          "[\"ir_publication\"] for decks, [\"13f_exited\"] for hedge-fund exits. Step 1 of the "
-                          "order is the first. Valid values: list_options(\"event_types\").", max_length=10),
+        Field(description='Event types of interest. Used without symbols.', max_length=10),
     ] = None,
     family: Annotated[
         Optional[str],
-        Field(description="NO symbols, no type named: one family whose episode is walked in order — earnings, news, "
-                          "market_movement, institutional_ownership, analyst_activity, strategy, prediction, insider."),
+        Field(description='Event family, such as earnings or news. Used without symbols.'),
     ] = None,
     question: Annotated[
         Optional[str],
-        Field(description="NO symbols: the user's words verbatim, keyword-routed to event types / a family only when "
-                          "neither event_types nor family is passed. Naming nothing is a market-wide sweep. "
-                          "Ignored with symbols.", max_length=500),
+        Field(description="The user's question. Used without symbols when no type or family is given.", max_length=500),
     ] = None,
     top_tickers: Annotated[
         Optional[int],
-        Field(description="NO symbols: members listed per event type from the realtime cache, newest first "
-                          "(default 10, max 50).", ge=0, le=50),
+        Field(description='Tickers listed per event type (default 10, max 50).', ge=0, le=50),
     ] = None,
     report_inventory: Annotated[
         bool,
-        Field(description="NO symbols: include fresh/stale report-plan counts per plan-earning type."),
+        Field(description='Include counts of available reports.'),
     ] = True,
     include_keys: Annotated[
         Optional[list[str]],
-        Field(description="Fields kept inside each card. With symbols the default is persisted_in, sources, "
-                          "entails, preceded_by, layer, read_by, refreshed_by ([] = whole cards; keep read_by: it "
-                          "names the tool that reads each table). With no symbols the default is the trimmed "
-                          "market card.", max_length=30),
+        Field(description='Fields to keep in each event explanation.', max_length=30),
     ] = None,
 ) -> dict[str, Any]:
-    """Orient before answering anything about a company, an event or the market right now. With `symbols`: each company's recent events in order (its event web), what each event type entails, and the tool that reads each refreshed table (`read_by`). Without `symbols`: the market, as up to 4 event types in reading order, with what the 12-hour realtime cache holds and how many reports are ready.
-
-    Call it first for company catch-ups ("what happened at X?", "how did X's quarter look?") and before aiming explore_data_catalogue, list_realtime_events or a report tool at a company. For one event, pass it as both `event_type` and `card_types` (half the payload). With `symbols`, rank the web's events into the company's dominant drivers: price first (larger |reaction.z| = the market cared more; |z| >= 2 salient, |z| < 1 usually noise; events sharing a session share its reaction, so do not credit each; z is against the stock's last 20 sessions, so read return_pct alongside it), then content (one get_company_snapshot(symbol): does the event change revenue mix, guidance, margins, valuation, balance sheet or a stated risk? A large move with no material content is flow or sector-driven: check get_sector_price_performance). Answer with the top 3 drivers, each with its reaction and a one-line reason, then the rest as context. For market questions, name `event_types` or `family` when you can, otherwise pass the user's words as `question`. Screening for new ideas: call get_workflow("stock-screener") first.
-
-    Skip it only for pure enumeration (list_options), fetching an existing report (get_latest_report) or a metric history with no event in it (company_financials; explore_data_catalogue across companies).
-
-    The result carries a `guide`: how to read it and which call comes next. Requires sign-in.
-    """
+    """Start here for any question about a company, an event or the market today. With symbols, returns each company's recent events and which tool to use next. Without symbols, returns what is happening across the market."""
     syms = list(dict.fromkeys(s.strip().upper() for s in symbols or [] if s and s.strip()))[:5]
     if not syms:
         if event_type or card_types:
@@ -209,54 +185,26 @@ def _market_params(event_types: Optional[list[str]], family: Optional[str], ques
 
 
 @mcp.tool(annotations=ToolAnnotations(title="List Real-Time Market Events", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""Returns `events`, a list of event objects (keys vary by type). An EMPTY list
+means the cache is cold for that event type (12h TTL), not that nothing happened.""")
 async def list_realtime_events(
     ctx: Context,
     event_type: Annotated[
         RealtimeEventType,
-        Field(description="REQUIRED realtime event type from list_options(\"event_types\"), e.g. \"eps_update\", "
-                          "\"8k_release\", \"ir_publication\"."),
+        Field(description='Required. See list_options("event_types").'),
     ],
     tickers: Annotated[
         Optional[list[str]],
-        Field(description="Narrow to these tickers; always set on follow-up calls (an unfiltered call re-pulls the whole cache)."),
+        Field(description='Only these tickers.'),
     ] = None,
-    sector: Annotated[Optional[list[RealtimeSector]], Field(description="Sector values from list_options(\"sectors\").")] = None,
-    industry: Annotated[Optional[list[str]], Field(description="Industry values from list_sub_industries([...]).")] = None,
+    sector: Annotated[Optional[list[RealtimeSector]], Field(description='Sectors from list_options("sectors").')] = None,
+    industry: Annotated[Optional[list[str]], Field(description='Industries from list_sub_industries.')] = None,
     market_cap: Annotated[
         Optional[list[RealtimeMarketCap]],
-        Field(description="Market-cap buckets, e.g. [\"Large-cap\", \"Mega-cap\"]."),
+        Field(description='Company size groups.'),
     ] = None,
 ) -> RealtimeEventsResult:
-    """Pull live market events from the backend's Redis-backed cache (12h TTL).
-
-    ===> Call `situate(...)` FIRST. With symbols, its web says which event types fired
-    for the company and when — a node older than the 12h cache returns [] here; its
-    payload lives in the card's `persisted_in` table instead. With no symbols, its
-    `order` says which types to read and its `cache.count` per type says which are
-    empty before you call (0 = cold cache, not "nothing happened").
-    `list_options("event_types")` enumerates the valid type strings. `event_type` is REQUIRED and
-    has no default on purpose: the type is the whole question, and a default
-    would answer a different one (eps_update is one slice of the earnings
-    family, not the family).
-
-    Then CONNECT THE DOTS: fetch the type asked about and follow the situation
-    across its related_events with follow-up calls narrowed by `tickers=[...]`
-    to the symbols just seen — e.g. eps_update -> check the intraday tape
-    (detect_intraday_outlier_jumps) -> 8k_release -> ir_publication. One hop
-    answers most questions; two covers a full earnings cycle. An unfiltered
-    follow-up call re-pulls the whole cache.
-
-    Returns `events`, a list of event objects (keys vary by type). An EMPTY list
-    means the cache is cold for that event type (12h TTL), not that nothing happened.
-
-    A material event here (eps_update, eps_release, 8k_release, financials_release,
-    ir_publication, transcript_update) means the symbol's report is being written from
-    it (within minutes; the `report_plan` topic announces each one):
-    `list_available_reports(event_types=[<this type>])` says which are already current,
-    and get_latest_report returns them in seconds.
-
-    Requires auth (your MCP client attaches the OAuth bearer automatically).
-    """
+    """List market events of one type from the last 12 hours, such as earnings or 8-K filings. An empty list means nothing is cached, not that nothing happened."""
     body: dict[str, Any] = {"event_type": event_type}
     if tickers:
         body["tickers"] = tickers
@@ -312,10 +260,7 @@ async def get_company_snapshot(
     ctx: Context,
     symbol: Annotated[str, Field(description="Covered ticker, e.g. \"AAPL\".")],
 ) -> CompanySnapshotResult:
-    """A point-in-time company snapshot, synchronous and cheap: a company summary (thesis, bull and bear case), a financial overview (variant-perception notes with citations, Piotroski score, valuation signal), price performance and the latest daily technical indicators, the top recent news, institutional ownership by investor type, and analyst ratings with the consensus. The `price_targets` block is decommissioned (always null): never quote a price target from it.
-
-    Use it for a quick current read instead of generating a PDF report, after situate(symbols=[symbol]): the snapshot is the WHAT, situate's event web the WHY. It is not a time series: for trends or "how did this change", use company_financials (one company's statements) or explore_data_catalogue. It holds a fixed set of blocks, so a domain missing here is not a coverage gap (use list_options or explore_data_coverage). The thesis is general research, not personal investment advice.
-    """
+    """A quick current view of one company: thesis, bull and bear case, financial highlights, price, technicals, news, ownership and analyst ratings."""
     return _ok(await _send(
         ctx, "GET", "/get-company-snapshot",
         params={"symbol": symbol}, require_auth=False,
@@ -360,12 +305,7 @@ async def get_event_ontology(
         Field(description="cards (grouped, default) or triples (raw subject-predicate-object rows)."),
     ] = "cards",
 ) -> EventOntologyResult:
-    """The event ontology: what an event type means for everything else. For each type: the tables written when it fires, the events that usually follow (rate, lag), where its payload lives once the 12-hour realtime cache expires (`persisted_in`), which schedule refreshes each table and its `next_run_at`, and which tool reads each table. Synchronous, public, symbol-independent and cacheable: fetch once per event type and reuse it for the conversation.
-
-    For a named company, situate(symbols=[...]) already returns the cards for its events. Call this for a full card, a relation card, a whole family, or the unfiltered graph (~230 KB). Pass exactly one filter for a small card (~5-10 KB): `event_type`, `relation` or `family`; a situate web node's `type`, `relation` and `family` are the join keys.
-
-    Its main use is the freshness check before querying a table for an event's reaction. The result carries a `guide` to the card fields and the check.
-    """
+    """Explains an event type: which data it updates, what usually follows it, and which tool reads that data. Pass one of event_type, family or relation."""
     params: dict[str, Any] = {"format": format}
     if event_type:
         params["event_type"] = event_type

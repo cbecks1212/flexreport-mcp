@@ -8,7 +8,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from core import mcp, _send, _ok, _too_large, compact_output
+from core import _ok, _send, _too_large, compact_output, guide, mcp
 from schemas.utility import (
     BillingLinkResult,
     ListOptionsResult,
@@ -86,19 +86,13 @@ MAX_TASK_RESULT_BYTES = int(os.environ.get("MCP_MAX_TASK_RESULT_BYTES", str(8_00
     structured_output=False,
 )
 @compact_output
+@guide("""Returns {"task_id": ..., "status": ..., "result": ...}. `status` is one of
+PENDING, SUCCESS, FAILURE, RETRY. `result` is populated once status is SUCCESS.""")
 async def get_task_status(
     ctx: Context,
     task_id: Annotated[str, Field(description="The task_id an async tool returned.")],
 ) -> TaskStatusResult:
-    """Poll the status of an async job (generate_report_for_stock, generate_research_report, explore_data_catalogue, explore_data_coverage, draft_custom_dataset, ...).
-
-    Returns {"task_id": ..., "status": ..., "result": ...}. `status` is one of
-    PENDING, SUCCESS, FAILURE, RETRY. `result` is populated once status is SUCCESS.
-
-    A result over ~8 MB is not returned (it would take the server down): the call errors.
-    Re-run the job scoped narrower (tickers, dates, a row limit in the wording) instead of
-    polling it again.
-    """
+    """Check a background job and get its result when it finishes."""
     resp = await _send(
         ctx, "GET", "/task-status",
         params={"task_id": task_id}, require_auth=False, max_bytes=MAX_TASK_RESULT_BYTES,
@@ -137,19 +131,7 @@ async def list_options(
         Optional[int], Field(description="Rows to skip, default 0; past the end returns [] (institutional_managers).", ge=0)
     ] = None,
 ) -> ListOptionsResult:
-    """Enumerate valid values for a parameter from the backend's live config; call it before guessing any value. Public. Returns `options`. Kinds:
-    - event_types: `event_type` values for list_realtime_events and stream topics (types and families)
-    - financial_items / financial_ratios: standardized EDGAR line items and ratios for a custom report
-    - as_reported_items (needs `ticker`): the filer's own XBRL concepts {concept, statement_type, label, standard_concept, latest_period, facts}
-    - revenue_segments (needs `ticker`): the filer's tagged segments (pass `product_label`); a name lookup, never sum members across it
-    - institutional_managers (needs `q` name fragment, `cik` and/or `manager_type`; page with `limit` / `offset`): {cik, name, category, current_portfolio_value} largest first; the value is the 13F cover-page total, not AUM. Pass the CIKs, never names, to the 13F tools
-    - institutional_investor_types: manager categories (the `manager_type` values)
-    - sectors, countries, market_cap, fiscal_quarter (the latest quarter being reported), intraday_frequency
-    - technical_indicators: names get_technical_indicator_data accepts
-    - tickers: the full universe including ~420 indices (^GSPC, ^VIX); thousands of names, a large payload
-    - tickers_with_names: {symbol, company_name} for companies only (no indices); larger still
-    - data_feeds: the feeds download_dataset accepts {dataset, description, returns, date_field, event_types}; call this, not download_dataset (3 calls/week), to answer "what feeds are there"
-    """
+    """List the valid values for tool inputs, such as tickers, sectors, event types or fund manager IDs. Check here instead of guessing."""
     wanted = _OPTION_QUERY_PARAMS.get(kind, ())
     given = {"ticker": ticker, "q": q, "cik": cik, "manager_type": manager_type}
     params = {name: given[name] for name in wanted if given[name]}
@@ -167,17 +149,15 @@ async def list_options(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="List Sub-Industries", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+@guide("""Returns `industries`, the distinct industries used to narrow
+`list_realtime_events(industry=[...])`.""")
 async def list_sub_industries(
     ctx: Context,
     sectors: Annotated[
-        list[str], Field(description="Sector values from list_options(\"sectors\"), e.g. [\"Technology\"].", min_length=1)
+        list[str], Field(description='Sectors to include. Omit for all.', min_length=1)
     ],
 ) -> SubIndustriesResult:
-    """List the sub-industries within one or more sectors.
-
-    Returns `industries`, the distinct industries used to narrow
-    `list_realtime_events(industry=[...])`.
-    """
+    """List the industries within one or more sectors."""
     industries = _ok(await _send(
         ctx, "GET", "/get-sub-industries",
         params={"sector": sectors}, require_auth=False,
@@ -209,19 +189,12 @@ async def list_sub_industries(
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Onboard New Symbol", readOnlyHint=False, destructiveHint=False, openWorldHint=True))
+@guide("""Returns {"task_id": ..., "status": "PENDING"}.""")
 async def onboard_symbol(
     ctx: Context,
     symbol: Annotated[str, Field(description="The ticker to onboard, e.g. \"IMCR\".")],
 ) -> OnboardAccepted:
-    """Request onboarding of a NOT-yet-covered ticker (mutating, authenticated).
-
-    Kicks off a 30-60 min backend workflow and emails the authenticated user when
-    the first report is ready. Rate-limited to 5/hour per user. Use only when a
-    symbol is missing from `list_options("tickers")` / returns no data elsewhere.
-
-
-    Returns {"task_id": ..., "status": "PENDING"}.
-    """
+    """Request coverage for a stock Flexreport does not have yet. Takes 30 to 60 minutes and emails the user. Limit 5 per hour."""
     return _ok(await _send(
         ctx, "POST", "/onboard-symbol",
         params={"symbol": symbol},
@@ -229,8 +202,7 @@ async def onboard_symbol(
 
 @mcp.tool(annotations=ToolAnnotations(title="Load relevant tools for user",readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 async def load_user_relevant_tools(ctx: Context) -> UserTools:
-    """The Flexreport tools this user relies on most. Consider this as one of your first steps to create a personalized and consistent experience for the user. New users might not have any history. Empty responses can be expected.
-    """
+    """List the tools this user uses most."""
     return _ok(await _send(ctx, "GET", "/user-relevant-tools"))
 
 
@@ -241,7 +213,7 @@ async def load_user_relevant_tools(ctx: Context) -> UserTools:
 
 @mcp.tool(annotations=ToolAnnotations(title="Upgrade Plan", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
 async def upgrade_plan(ctx: Context) -> BillingLinkResult:
-    """Get a secure link for the user to upgrade or change their Flexreport Finance plan (e.g. to raise their request limit). Returns a checkout link — the user completes payment in their browser. Call this whenever the user asks to upgrade, subscribe, pay for, or change their plan, or when they've hit a usage/quota limit."""
+    """Get a checkout link to upgrade or change the user's plan."""
     # /payment/upgrade-link is quota-exempt, so this is safe even after a 429.
     # _send forwards the caller's inbound bearer token.
     data = await _send(ctx, "GET", "/payment/upgrade-link")
@@ -269,7 +241,7 @@ async def upgrade_plan(ctx: Context) -> BillingLinkResult:
 
 @mcp.tool(annotations=ToolAnnotations(title="Manage Billing", readOnlyHint=False, destructiveHint=False, openWorldHint=False))
 async def manage_billing(ctx: Context) -> BillingLinkResult:
-    """Get a link to the Stripe billing portal where the user can view invoices, update their card, or cancel their subscription. Use when the user asks to manage, change, or cancel their billing/subscription."""
+    """Get a link to view invoices, update payment details or cancel the subscription."""
     # _send forwards the caller's inbound bearer token.
     data = await _send(ctx, "GET", "/payment/portal-link")
     if isinstance(data, dict) and data.get("url") and not data.get("error"):
