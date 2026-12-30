@@ -1,6 +1,7 @@
 """Data feed tools: Flexreport's versioned daily dataset files (/download-flexreport-dataset) and the
 user's own scheduled datasets (/draft-custom-dataset, /save-user-dataset, /list-user-datasets,
-/delete-user-data-feed) and the rows of their published files (get_user_dataset_file)."""
+/apply-dataset-password, /delete-user-data-feed) and the rows of their published files
+(get_user_dataset_file)."""
 
 import csv
 import html
@@ -15,8 +16,9 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from core import guide, mcp, _send, _ok, _is_error, _request_capped, MAX_RESPONSE_BYTES, compact_output
+from core import guide, mcp, _send, _ok, _is_error, _error_text, _request_capped, MAX_RESPONSE_BYTES, compact_output
 from schemas.data_feeds import (
+    ApplyDatasetPasswordResult,
     DatasetFormat,
     DeleteUserDataFeedResult,
     DownloadDatasetResult,
@@ -60,6 +62,42 @@ def _limit_detail(resp: dict) -> str:
         detail = detail if isinstance(detail, str) else json.dumps(detail, default=str)
         text += f" Backend detail: {detail[:1000]}"
     return text
+
+
+# A feed password: 8 to 72 printable ASCII characters (backend rule). The schema advertises
+# the pattern, but it is checked here rather than by pydantic: pydantic's validation error
+# quotes the rejected input, and a password must never come back in a result.
+_PASSWORD = re.compile(r"[ -~]{8,72}")
+_PASSWORD_SCHEMA = {"pattern": r"^[ -~]{8,72}$", "minLength": 8, "maxLength": 72}
+
+
+def _check_password(password: str) -> None:
+    if not _PASSWORD.fullmatch(password):
+        raise ToolError("password must be 8 to 72 plain ASCII characters (letters, digits, spaces, printable "
+                        "symbols). Ask the user to choose another; nothing was sent.")
+
+
+def _scrub(value: Any, secret: str) -> Any:
+    """`value` with every occurrence of `secret` in its strings masked."""
+    if isinstance(value, str):
+        return value.replace(secret, "[password]")
+    if isinstance(value, dict):
+        return {k: _scrub(v, secret) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_scrub(v, secret) for v in value]
+    return value
+
+
+def _ok_secret(resp: Any, password: Optional[str]) -> Any:
+    """`_ok`, with the password masked out of the response first (a 422's detail can echo the
+    request body) so it never reaches the agent or a log."""
+    if not password:
+        return _ok(resp)
+    resp = _scrub(resp, password)
+    if _is_error(resp):
+        escaped = json.dumps(password)[1:-1]
+        raise ToolError(_error_text(resp).replace(password, "[password]").replace(escaped, "[password]"))
+    return resp
 
 
 @mcp.tool(
@@ -275,6 +313,7 @@ async def draft_custom_dataset(
 @guide("""
     Returns {dataset_id, dataset_name, saved_query_id, task_name ("ds:{email}:{name}"), cron, format, date_mode, schema: [{name, pg_type}], feed_fields, latest_url, placeholder_id_to_poll, build_task_id}.
     `latest_url` is THE feed URL to give the user (RSS reader, syndication poller, Excel / Google Sheets web import). It returns 404 until the first build writes a file; with build_now that usually takes minutes. A dashboard reads the published file through get_user_dataset_file, never a replay of saved_query_id. `feed_fields` (rss/atom) shows which column fills each item field {title, link, description, pub_date, guid}: tell the user if one fell back (null). list_user_datasets(dataset_name=...) shows last_build_status.
+    PASSWORD: without one, anyone with `latest_url` can read the feed. With one, readers must send it by HTTP Basic auth (any username) or get a 401; Google Sheets import functions cannot send a password, so a password-protected feed won't load there. Report links (`research_url`) inside the feed still open without the password. Only use a password the user chose (never make one up), never repeat it in your reply, and never put it in a URL. Saving again without a password keeps the current one; apply_dataset_password sets or changes it later.
     Cron: any valid expression (hourly, every 30 minutes, ranges), but one expression can't give each hour a different minute: for 9:30 and 20:00 offer "0,30 9,20 * * *" or two datasets.
     RSS items carry <company:symbol>EXCHANGE:TICKER</company:symbol> (from company_symbol / ticker_exchange, else symbol plus its exchange; BARC.L -> LSE:BARC), up to 10 <category> tags (from categories, category, event_type, document_type, doc_type, sector, industry), one item per guid, a "Research" link to research_url (atom: rel="related" too), and a "Source: Flexreport Finance" line; the channel title is "Flexreport Finance: <name>". `research_url` exists only for the feed's readers: never call it, build one, or offer it as a download route.
     New items are reviewed before publishing, up to 40 per build (on a large first build the rest publish as queried and are reviewed on later builds; a failed review publishes the items as queried). The review can correct text from stored sources (a cut-off sentence, a missing fiscal period), add a one-line caveat, or hold an item out (junk, misattributed, off-topic, materially wrong). Links, GUIDs, tickers and dates are never changed, and no figure is published that isn't in the stored data. So a file can hold fewer rows than the query returns, and an item published unreviewed can later be corrected or withdrawn.
@@ -308,9 +347,18 @@ async def save_user_dataset(
         bool,
         Field(description="Build the first file right away (default) instead of waiting for the cron."),
     ] = True,
+    password: Annotated[
+        Optional[str],
+        Field(description="Password readers must send (HTTP Basic auth, any username): 8 to 72 plain ASCII "
+                          "characters, chosen by the user, never made up. Omit to keep the current one (none for "
+                          "a new feed).",
+              json_schema_extra=_PASSWORD_SCHEMA),
+    ] = None,
 ) -> SaveUserDatasetResult:
-    """Schedule a drafted data feed and publish it. Anyone with the feed link can read it and open its report links without signing in. Confirm first."""
-    return _ok(await _send(ctx, "POST", "/save-user-dataset", json={
+    """Schedule a drafted data feed and publish it. Without a password anyone with the feed link can read it; with one, readers must send it. Its report links open without signing in either way. Confirm first."""
+    if password is not None:
+        _check_password(password)
+    body: dict[str, Any] = {
         "draft_id": draft_id,
         "query_token": query_token,
         "dataset_name": dataset_name,
@@ -318,11 +366,15 @@ async def save_user_dataset(
         "cron": cron,
         "format": format,
         "build_now": build_now,
-    }))
+    }
+    if password is not None:
+        body["password"] = password
+    return _ok_secret(await _send(ctx, "POST", "/save-user-dataset", json=body), password)
 
 
 @mcp.tool(annotations=ToolAnnotations(title="List User Datasets", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
-@guide("""Returns {count, datasets: [{name, user_request, output_schema, file_format, date_mode, cron, task_name, last_built_at, last_build_status, last_row_count, latest_url, files: [{run_date, published_at, url}]}]}.
+@guide("""Returns {count, datasets: [{name, user_request, output_schema, file_format, date_mode, cron, task_name, last_built_at, last_build_status, last_row_count, latest_url, password_protected, files: [{run_date, published_at, url}]}]}.
+`password_protected`: false = anyone with `latest_url` can read the feed; true = readers must send the feed's password by HTTP Basic auth (any username) or get a 401, and Google Sheets import functions cannot send it. Report links (`research_url`) open without the password either way. The password itself is never shown: only the user knows it. apply_dataset_password sets or changes it.
 New items are reviewed before publishing, up to 40 per build (on a large first build the rest publish as queried and are reviewed on later builds; a failed review publishes the items as queried). The review can correct text from stored sources (a cut-off sentence, a missing fiscal period), add a one-line caveat, or hold an item out (junk, misattributed, off-topic, materially wrong). Links, GUIDs, tickers and dates are never changed, and no figure is published that isn't in the stored data. So a file can hold fewer rows than the query returns, and an item published unreviewed can later be corrected or withdrawn.
 Rows with a symbol or ticker carry `research_url`, the feed readers' sign-in-free research link: never call it or offer it as a download (the user's own reports come from get_latest_report).
 
@@ -429,7 +481,8 @@ def _parse_dataset_file(fmt: str, body: bytes) -> tuple[list[dict[str, Any]], Op
 @compact_output
 @guide("""Returns {dataset_name, format, version, published_at, row_count, rows}. Quote
 `published_at` as the data's as-of. A file over the server's size cap errors instead
-of returning — use the user's own reader on latest_url for that one.""")
+of returning — use the user's own reader on latest_url for that one (on a
+password-protected feed that reader must send the password by HTTP Basic auth).""")
 async def get_user_dataset_file(
     ctx: Context,
     dataset_name: Annotated[str, Field(description="The dataset's `name`, as list_user_datasets shows it.")],
@@ -448,10 +501,20 @@ async def get_user_dataset_file(
     if dataset is None:
         raise ToolError(f"No dataset named {dataset_name!r}; list_user_datasets shows the user's datasets.")
     fmt = dataset.get("file_format")
+    protected = bool(dataset.get("password_protected"))
+    reader_note = " (it is password-protected: their reader must send the password by HTTP Basic auth)" if protected else ""
     if fmt not in _READABLE_FORMATS:
         raise ToolError(f"{dataset_name} is published as {fmt}, which can't be parsed here; give the user its "
-                        f"latest_url: {dataset.get('latest_url')}")
+                        f"latest_url{reader_note}: {dataset.get('latest_url')}")
 
+    def newest_file_url() -> Optional[str]:
+        files = [f for f in dataset.get("files") or [] if f.get("url")]
+        if not files:
+            return None
+        return max(files, key=lambda f: str(f.get("published_at") or ""))["url"]
+
+    no_file_yet = (f"{dataset_name} has no published file yet (last_build_status: "
+                   f"{dataset.get('last_build_status')}); the first build writes it.")
     if version:
         files = dataset.get("files") or []
         match = next((f for f in files if version in (f.get("published_at"), f.get("run_date"))), None)
@@ -459,23 +522,37 @@ async def get_user_dataset_file(
             raise ToolError(f"{dataset_name} has no file for version {version!r}; list_user_datasets(dataset_name=..., "
                             "latest_only=false) lists its versions.")
         url = match["url"]
+    elif protected:
+        # latest_url answers 401 without the feed's password, which this server never holds:
+        # read the newest published file through its presigned link instead.
+        url = newest_file_url()
+        if not url:
+            raise ToolError(no_file_yet)
     else:
         url = dataset.get("latest_url")
         if not url:
             raise ToolError(f"{dataset_name} has no latest_url yet.")
 
-    # No Authorization header: latest_url is keyed by its own signature, and a presigned S3
-    # link rejects a second auth mechanism.
-    try:
-        resp = await _request_capped("GET", url, {}, MAX_RESPONSE_BYTES)
-    except Exception as e:
-        raise ToolError(f"Could not fetch {dataset_name}'s file: {e}")
-    if isinstance(resp, int):
-        raise ToolError(f"{dataset_name}'s file is over {MAX_RESPONSE_BYTES // 1_000_000} MB, too large to return "
-                        "here; give the user its latest_url for their own reader.")
+    # No Authorization header: latest_url is keyed by its own signature (a protected one is
+    # not fetched here), and a presigned S3 link rejects a second auth mechanism.
+    async def fetch(link: str):
+        try:
+            got = await _request_capped("GET", link, {}, MAX_RESPONSE_BYTES)
+        except Exception as e:
+            raise ToolError(f"Could not fetch {dataset_name}'s file: {e}")
+        if isinstance(got, int):
+            raise ToolError(f"{dataset_name}'s file is over {MAX_RESPONSE_BYTES // 1_000_000} MB, too large to "
+                            f"return here; give the user its latest_url for their own reader{reader_note}.")
+        return got
+
+    resp = await fetch(url)
+    if resp.status_code == 401 and not version and not protected:
+        # A password was set after the listing was read: fall back to the newest presigned file.
+        fallback = newest_file_url()
+        if fallback:
+            resp = await fetch(fallback)
     if resp.status_code == 404:
-        raise ToolError(f"{dataset_name} has no published file yet (last_build_status: "
-                        f"{dataset.get('last_build_status')}); the first build writes it.")
+        raise ToolError(no_file_yet)
     if resp.status_code >= 400:
         raise ToolError(f"Fetching {dataset_name}'s file returned HTTP {resp.status_code}.")
 
@@ -491,6 +568,32 @@ async def get_user_dataset_file(
         row_count=len(rows),
         rows=rows,
     )
+
+
+@mcp.tool(annotations=ToolAnnotations(title="Apply Dataset Password", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
+@guide("""Returns {msg, dataset_id, password_protected}.
+The feed's latest_url, schedule and files are unchanged, but every reader of latest_url now
+gets a 401 until it sends the password by HTTP Basic auth (any username). Tell the user to
+update their readers; Google Sheets import functions cannot send a password, so a feed read
+there stops loading. Report links (`research_url`) inside the feed still open without it.
+Never repeat the password in your reply, log it, or put it in a URL.
+There is no way to remove a password: only delete_user_data_feed and saving the feed again,
+which gives it a NEW latest_url. Calling this again changes the password.
+Errors: 404 = the user has no dataset of that name; 422 = invalid password (ask the user for
+another); 503 = not saved — call again with the same arguments.""")
+async def apply_dataset_password(
+    ctx: Context,
+    dataset_name: Annotated[str, Field(description="The dataset's `name`, as list_user_datasets shows it.")],
+    password: Annotated[
+        str,
+        Field(description="The password the user chose (never made up): 8 to 72 plain ASCII characters.",
+              json_schema_extra=_PASSWORD_SCHEMA),
+    ],
+) -> ApplyDatasetPasswordResult:
+    """Set or change the password on one of the user's data feeds. Its current readers get a 401 until they send it. Confirm first."""
+    _check_password(password)
+    return _ok_secret(await _send(ctx, "PATCH", "/apply-dataset-password", params={"dataset_name": dataset_name},
+                                  json={"password": password}), password)
 
 
 @mcp.tool(annotations=ToolAnnotations(title="Delete User Data Feed", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))

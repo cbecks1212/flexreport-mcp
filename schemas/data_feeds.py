@@ -66,8 +66,9 @@ class SaveUserDatasetResult(BaseModel):
                           "guid = link or a row hash)."
     )
     latest_url: Optional[str] = Field(
-        None, description="Fixed, sign-in-free link to the newest file (the link is the key) — for an RSS reader, "
-                          "Excel / Google Sheets web import or a platform's poller. 404 until the first build."
+        None, description="Fixed link to the newest file (the link is the key) — for an RSS reader, Excel / Google "
+                          "Sheets web import or a platform's poller. No sign-in; a feed with a password also needs "
+                          "it sent by HTTP Basic auth (any username), else 401. 404 until the first build."
     )
     placeholder_id_to_poll: Optional[str] = Field(None, description="Task authoring the rolling-date placeholder twin; no need to poll.")
     build_task_id: Optional[str] = Field(None, description="The first build's task (build_now); null when not dispatched.")
@@ -97,7 +98,14 @@ class UserDataset(BaseModel):
                           "schema_drift (columns no longer match) | failed; null before the first build."
     )
     last_row_count: Optional[int] = None
-    latest_url: Optional[str] = Field(None, description="Fixed, sign-in-free link to the newest file; 404 until the first build.")
+    latest_url: Optional[str] = Field(
+        None, description="Fixed link to the newest file, no sign-in; 401 without the password when "
+                          "password_protected; 404 until the first build."
+    )
+    password_protected: bool = Field(
+        False, description="True = readers of latest_url must send the feed's password by HTTP Basic auth (any "
+                           "username) or get a 401; false = anyone with the link can read it."
+    )
     files: list[UserDatasetFile] = Field(default_factory=list)
 
 
@@ -128,3 +136,11 @@ class DeleteUserDataFeedResult(BaseModel):
     schedule_deleted: Optional[bool] = Field(None, description="False when the schedule was already gone.")
     files_deleted: Optional[int] = Field(None, description="Published files removed.")
     saved_query_deleted: Optional[Any] = Field(None, description="Id of the saved query removed with it.")
+
+
+class ApplyDatasetPasswordResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    msg: str = Field(description="What was done, e.g. that the dataset's password was set.")
+    dataset_id: Optional[Any] = None
+    password_protected: bool = Field(description="True: latest_url now answers 401 without the password.")
