@@ -60,6 +60,11 @@ class QuoteStreamResult(BaseModel):
     closed: Optional[str] = Field(None, description="Set when the server ended the stream.")
     elapsed_seconds: float = Field(description="Wall time this read held the stream open.")
     keepalives: int = Field(description="Keepalive frames received (dropped from `events`).")
+    missing_openings: list[str] = Field(
+        default_factory=list,
+        description="Requested symbols (upper-cased) with no opening snapshot or error yet, because the stream "
+                    "closed or max_wait_seconds ran out first; call again for them. Empty when all opened."
+    )
 
 
 class EventFilter(BaseModel):
