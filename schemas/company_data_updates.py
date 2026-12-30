@@ -80,11 +80,22 @@ class AnalystEstimateRow(BaseModel):
 class AnalystEstimatesResult(BaseModel):
     model_config = ConfigDict(extra="allow")
 
-    symbol: str
-    limit: int = Field(description="Quarters requested, counted back from the furthest of the next 4 quarters.")
-    count: int = Field(description="Rows returned, one per quarter.")
-    rows: list[AnalystEstimateRow] = Field(description="Newest period first.")
-    note: Optional[str] = Field(None, description="Set only when no rows came back: what an empty result can mean.")
+    symbol: Optional[str] = Field(None, description="The symbol requested on a `symbol` call; null on a `symbols` call.")
+    symbols: Optional[list[str]] = Field(
+        None, description="The symbols requested on a `symbols` call, in request order; null on a `symbol` call."
+    )
+    limit: int = Field(
+        description="Quarters requested PER SYMBOL, counted back from the furthest of the next 4 quarters."
+    )
+    count: int = Field(description="Rows returned, one per symbol and quarter.")
+    rows: list[AnalystEstimateRow] = Field(
+        description="Newest period first. On a `symbols` call every ticker's rows are in this one flat list: "
+                    "group them by each row's `symbol`."
+    )
+    note: Optional[str] = Field(
+        None, description="Set only when no rows came back, or (on a `symbols` call) some symbols had none: "
+                          "what that can mean."
+    )
 
 
 # ── get_analyst_estimate_revisions ───────────────────────────────────────────
@@ -128,6 +139,9 @@ class AnalystEstimateRevisionsResult(BaseModel):
 class RatingActionRow(BaseModel):
     model_config = ConfigDict(extra="allow")
 
+    symbol: Optional[str] = Field(
+        None, description="The company the action is on. On a `symbols` call, group the flat `rows` list by this."
+    )
     date: Optional[str] = None
     rating_company: Optional[str] = Field(None, description="The broker / research firm.")
     prev_rating: Optional[str] = Field(None, description="In the firm's own words.")
@@ -141,10 +155,19 @@ class RatingActionRow(BaseModel):
 class RatingActionsResult(BaseModel):
     model_config = ConfigDict(extra="allow")
 
-    symbol: str
-    count: int = Field(description="Actions returned.")
-    rows: list[RatingActionRow] = Field(description="Newest first.")
-    note: Optional[str] = Field(None, description="Set only when no rows came back: what an empty result can mean.")
+    symbol: Optional[str] = Field(None, description="The symbol requested on a `symbol` call; null on a `symbols` call.")
+    symbols: Optional[list[str]] = Field(
+        None, description="The symbols requested on a `symbols` call, in request order; null on a `symbol` call."
+    )
+    count: int = Field(description="Actions returned, across every symbol requested.")
+    rows: list[RatingActionRow] = Field(
+        description="Newest first. On a `symbols` call every ticker's actions are in this one flat list: "
+                    "group them by each row's `symbol`."
+    )
+    note: Optional[str] = Field(
+        None, description="Set only when no rows came back, or (on a `symbols` call) some symbols had none: "
+                          "what that can mean."
+    )
 
 
 # ── get_flexreport_rating_changes ────────────────────────────────────────────
@@ -194,10 +217,11 @@ class RatingFirmRow(BaseModel):
     date: Optional[str] = Field(None, description="The firm's latest action.")
 
 
-class RatingSummaryResult(BaseModel):
+class RatingSummaryItem(BaseModel):
+    """One company's rating summary: the whole result of a `symbol` call, one `results` entry of a `symbols` call."""
     model_config = ConfigDict(extra="allow")
 
-    symbol: str
+    symbol: Optional[str] = None
     consensus_rating: Optional[str] = None
     firm_count: Optional[int] = Field(
         None, description="Every firm that acted in the year up to the latest action, even when limit cuts `firms`."
@@ -205,6 +229,27 @@ class RatingSummaryResult(BaseModel):
     analysis: Optional[RatingAnalysis] = Field(None, description="Null when there is none. Report its date: it can be months old.")
     firms: list[RatingFirmRow] = Field(default_factory=list, description="Most recently active first.")
     note: Optional[str] = Field(None, description="Set only when nothing came back: what an empty result can mean.")
+
+
+class RatingSummaryResult(RatingSummaryItem):
+    """A `symbol` call fills the single-summary fields (symbol, consensus_rating, firm_count, analysis,
+    firms); a `symbols` call fills `symbols` and `results` instead, as MCP structured output must be an
+    object rather than a bare list."""
+
+    symbol: Optional[str] = Field(None, description="The symbol requested on a `symbol` call; null on a `symbols` call.")
+    firms: Optional[list[RatingFirmRow]] = Field(
+        None, description="Most recently active first. Set on a `symbol` call; null on a `symbols` call."
+    )
+    symbols: Optional[list[str]] = Field(
+        None, description="The symbols requested on a `symbols` call, in request order; null on a `symbol` call."
+    )
+    results: Optional[list[RatingSummaryItem]] = Field(
+        None, description="One summary per symbol, in request order, on a `symbols` call; null on a `symbol` call."
+    )
+    note: Optional[str] = Field(
+        None, description="Set only when nothing came back (or, on a `symbols` call, nothing for some symbols): "
+                          "what an empty result can mean."
+    )
 
 
 # ── get_insider_transactions ─────────────────────────────────────────────────
@@ -300,12 +345,38 @@ class InsiderRow(BaseModel):
     last_txn_date: Optional[str] = None
 
 
-class InsiderActivitySummaryResult(BaseModel):
+class InsiderActivitySummaryItem(BaseModel):
+    """One company's insider summary: the whole result of a `symbol` call, one `results` entry of a `symbols` call."""
     model_config = ConfigDict(extra="allow")
 
-    symbol: str
+    symbol: Optional[str] = None
     quarters: list[InsiderQuarterRow] = Field(default_factory=list, description="Newest quarter first.")
     insiders: list[InsiderRow] = Field(
         default_factory=list, description="The last 6 months, largest net dollar value first."
     )
     note: Optional[str] = Field(None, description="Set only when a list came back empty: what that can mean.")
+
+
+class InsiderActivitySummaryResult(InsiderActivitySummaryItem):
+    """A `symbol` call fills the single-summary fields (symbol, quarters, insiders); a `symbols` call
+    fills `symbols` and `results` instead, as MCP structured output must be an object rather than a
+    bare list."""
+
+    symbol: Optional[str] = Field(None, description="The symbol requested on a `symbol` call; null on a `symbols` call.")
+    quarters: Optional[list[InsiderQuarterRow]] = Field(
+        None, description="Newest quarter first. Set on a `symbol` call; null on a `symbols` call."
+    )
+    insiders: Optional[list[InsiderRow]] = Field(
+        None, description="The last 6 months, largest net dollar value first. Set on a `symbol` call; null on a "
+                          "`symbols` call."
+    )
+    symbols: Optional[list[str]] = Field(
+        None, description="The symbols requested on a `symbols` call, in request order; null on a `symbol` call."
+    )
+    results: Optional[list[InsiderActivitySummaryItem]] = Field(
+        None, description="One summary per symbol, in request order, on a `symbols` call; null on a `symbol` call."
+    )
+    note: Optional[str] = Field(
+        None, description="Set only when a list came back empty (or, on a `symbols` call, some symbols had "
+                          "nothing): what that can mean."
+    )
