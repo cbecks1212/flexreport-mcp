@@ -80,11 +80,18 @@ class AnalystEstimateRow(BaseModel):
 class AnalystEstimatesResult(BaseModel):
     model_config = ConfigDict(extra="allow")
 
-    symbol: str
-    limit: int = Field(description="Quarters requested, counted back from the furthest of the next 4 quarters.")
-    count: int = Field(description="Rows returned, one per quarter.")
-    rows: list[AnalystEstimateRow] = Field(description="Newest period first.")
-    note: Optional[str] = Field(None, description="Set only when no rows came back: what an empty result can mean.")
+    symbol: Optional[str] = Field(None, description="The symbol requested; null for a `symbols` call.")
+    limit: int = Field(
+        description="Quarters requested PER SYMBOL, counted back from the furthest of the next 4 quarters."
+    )
+    count: int = Field(description="Rows returned across every symbol, one per symbol and quarter.")
+    rows: list[AnalystEstimateRow] = Field(
+        description="Newest period first. For a `symbols` call, one flat list across all of them: group by `symbol`."
+    )
+    note: Optional[str] = Field(
+        None, description="Set only when no rows came back (for `symbols`, for any of them): what that can mean."
+    )
+    symbols: Optional[list[str]] = Field(None, description="The symbols requested in a `symbols` call; null otherwise.")
 
 
 # ── get_analyst_estimate_revisions ───────────────────────────────────────────
@@ -141,10 +148,16 @@ class RatingActionRow(BaseModel):
 class RatingActionsResult(BaseModel):
     model_config = ConfigDict(extra="allow")
 
-    symbol: str
-    count: int = Field(description="Actions returned.")
-    rows: list[RatingActionRow] = Field(description="Newest first.")
-    note: Optional[str] = Field(None, description="Set only when no rows came back: what an empty result can mean.")
+    symbol: Optional[str] = Field(None, description="The symbol requested; null for a `symbols` call.")
+    count: int = Field(description="Actions returned across every symbol.")
+    rows: list[RatingActionRow] = Field(
+        description="Newest first. For a `symbols` call, one flat list across all of them, each row with its "
+                    "`symbol`: group by it."
+    )
+    note: Optional[str] = Field(
+        None, description="Set only when no rows came back (for `symbols`, for any of them): what that can mean."
+    )
+    symbols: Optional[list[str]] = Field(None, description="The symbols requested in a `symbols` call; null otherwise.")
 
 
 # ── get_flexreport_rating_changes ────────────────────────────────────────────
@@ -194,10 +207,12 @@ class RatingFirmRow(BaseModel):
     date: Optional[str] = Field(None, description="The firm's latest action.")
 
 
-class RatingSummaryResult(BaseModel):
+class RatingSummary(BaseModel):
+    """One symbol's summary: the whole result of a `symbol` call, one `results` entry of a `symbols` call."""
+
     model_config = ConfigDict(extra="allow")
 
-    symbol: str
+    symbol: Optional[str] = None
     consensus_rating: Optional[str] = None
     firm_count: Optional[int] = Field(
         None, description="Every firm that acted in the year up to the latest action, even when limit cuts `firms`."
@@ -205,6 +220,22 @@ class RatingSummaryResult(BaseModel):
     analysis: Optional[RatingAnalysis] = Field(None, description="Null when there is none. Report its date: it can be months old.")
     firms: list[RatingFirmRow] = Field(default_factory=list, description="Most recently active first.")
     note: Optional[str] = Field(None, description="Set only when nothing came back: what an empty result can mean.")
+
+
+class RatingSummaryResult(RatingSummary):
+    """A `symbol` call fills the summary fields; a `symbols` call fills `symbols` and `results` instead."""
+
+    symbol: Optional[str] = Field(None, description="The symbol requested; null for a `symbols` call.")
+    firms: Optional[list[RatingFirmRow]] = Field(
+        None, description="Most recently active first. Null for a `symbols` call: see `results`."
+    )
+    note: Optional[str] = Field(
+        None, description="Set only when nothing came back (for `symbols`, for any of them): what that can mean."
+    )
+    symbols: Optional[list[str]] = Field(None, description="The symbols requested in a `symbols` call; null otherwise.")
+    results: Optional[list[RatingSummary]] = Field(
+        None, description="For a `symbols` call: one summary per symbol, in request order. Null otherwise."
+    )
 
 
 # ── get_insider_transactions ─────────────────────────────────────────────────
@@ -300,12 +331,33 @@ class InsiderRow(BaseModel):
     last_txn_date: Optional[str] = None
 
 
-class InsiderActivitySummaryResult(BaseModel):
+class InsiderActivitySummary(BaseModel):
+    """One symbol's summary: the whole result of a `symbol` call, one `results` entry of a `symbols` call."""
+
     model_config = ConfigDict(extra="allow")
 
-    symbol: str
+    symbol: Optional[str] = None
     quarters: list[InsiderQuarterRow] = Field(default_factory=list, description="Newest quarter first.")
     insiders: list[InsiderRow] = Field(
         default_factory=list, description="The last 6 months, largest net dollar value first."
     )
     note: Optional[str] = Field(None, description="Set only when a list came back empty: what that can mean.")
+
+
+class InsiderActivitySummaryResult(InsiderActivitySummary):
+    """A `symbol` call fills the summary fields; a `symbols` call fills `symbols` and `results` instead."""
+
+    symbol: Optional[str] = Field(None, description="The symbol requested; null for a `symbols` call.")
+    quarters: Optional[list[InsiderQuarterRow]] = Field(
+        None, description="Newest quarter first. Null for a `symbols` call: see `results`."
+    )
+    insiders: Optional[list[InsiderRow]] = Field(
+        None, description="The last 6 months, largest net dollar value first. Null for a `symbols` call: see `results`."
+    )
+    note: Optional[str] = Field(
+        None, description="Set only when a list came back empty (for `symbols`, for any of them): what that can mean."
+    )
+    symbols: Optional[list[str]] = Field(None, description="The symbols requested in a `symbols` call; null otherwise.")
+    results: Optional[list[InsiderActivitySummary]] = Field(
+        None, description="For a `symbols` call: one summary per symbol, in request order. Null otherwise."
+    )
