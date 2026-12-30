@@ -20,7 +20,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from client import MissingAuthError, auth_headers, get_client
-from core import guide, mcp, _inbound_request, _send, _ok, _too_many_requests
+from core import MAX_RESPONSE_BYTES, guide, mcp, _inbound_request, _send, _ok, _too_many_requests
 from schemas.event_subscriptions import (
     DeleteSubscriptionResult,
     QuoteStreamResult,
@@ -37,8 +37,13 @@ _SSE_TIMEOUT = httpx.Timeout(connect=10.0, read=30.0, write=10.0, pool=10.0)
 # must return before the 60 s idle timeout cuts it off.
 _MAX_WAIT_CAP_S = 55
 _MAX_EVENTS_CAP = 200
+# stream_quotes only: up to 100 symbols, each opening with a snapshot, plus updates.
+# The two event-stream tools keep _MAX_EVENTS_CAP.
+_MAX_QUOTE_SYMBOLS = 100
+_MAX_QUOTE_EVENTS_CAP = 500
+_QUOTE_EVENTS_HEADROOM = 50  # default max_events = symbols + this
 
-# Parameter types shared by the two stream tools. Out-of-range values are clamped
+# Parameter types shared by the stream tools. Out-of-range values are clamped
 # in `_read_sse`, not rejected, so the caps are documented rather than enforced.
 _Cursor = Annotated[
     Optional[str],
@@ -136,6 +141,7 @@ async def _read_sse(
     max_events: int,
     max_wait_seconds: int,
     quote_stream: bool = False,
+    min_snapshots: int = 0,
 ) -> dict[str, Any]:
     """Bounded read of a backend SSE stream.
 
@@ -147,9 +153,16 @@ async def _read_sse(
     `quote_stream=True` (stream_quotes only) collects `snapshot` / `update` / `error`
     frames in arrival order, counts keepalive frames instead of keeping them, turns a
     429 / 503 into `_quote_stream_error`'s structured error, and returns
-    {"events", "closed", "elapsed_seconds", "keepalives"} (no cursor).
+    {"events", "closed", "elapsed_seconds", "keepalives"} (no cursor). Its max_events cap
+    is _MAX_QUOTE_EVENTS_CAP, and the opening frames are never cut off by max_events:
+    the read goes on past max_events until `min_snapshots` snapshot / error frames have
+    arrived (a ticker with no quote may open with an error instead of a snapshot), up to
+    max_events + min_snapshots frames in all. If the collected frames pass
+    MAX_RESPONSE_BYTES, it returns a "too large" error instead of a cut-off list.
     """
-    max_events = max(1, min(int(max_events), _MAX_EVENTS_CAP))
+    cap = _MAX_QUOTE_EVENTS_CAP if quote_stream else _MAX_EVENTS_CAP
+    max_events = max(1, min(int(max_events), cap))
+    min_snapshots = max(0, int(min_snapshots))
     max_wait_seconds = max(1, min(int(max_wait_seconds), _MAX_WAIT_CAP_S))
 
     try:
@@ -162,6 +175,8 @@ async def _read_sse(
     last_id: Optional[str] = cursor
     closed: Optional[str] = None
     keepalives = 0
+    opening = 0  # quote stream: snapshot / error frames seen
+    received = 0  # quote stream: bytes of frame data collected
     started = time.monotonic()
 
     try:
@@ -206,7 +221,21 @@ async def _read_sse(
                             else:
                                 data = {"event": kind, "data": data}
                             events.append(data)
-                            if len(events) >= max_events:
+                            received += len(frame["data"])
+                            if received > MAX_RESPONSE_BYTES:
+                                return {
+                                    "error": f"Quote stream result too large to return (over "
+                                             f"{MAX_RESPONSE_BYTES // 1_000_000} MB after {len(events)} frames)",
+                                    "detail": {"too_large_bytes": received, "limit_bytes": MAX_RESPONSE_BYTES},
+                                    "next_step": "Nothing was returned rather than a cut-off list. Call "
+                                                 "stream_quotes again with fewer symbols (or fewer fields, "
+                                                 "or a lower max_events).",
+                                }
+                            if kind != "update":
+                                opening += 1
+                            if len(events) >= max_events and (
+                                opening >= min_snapshots or len(events) >= max_events + min_snapshots
+                            ):
                                 break
                             continue
                         if kind == "keepalive" or (kind is None and comment_only):
@@ -285,35 +314,45 @@ change_percent, volume, timestamp, delay_status} (fields not requested are left
 out). Keepalive frames are dropped and only counted. delay_status on each event says
 real time, delayed or closed. UK .L prices are in pence.
 
-Limits: at most 25 symbols per stream and 3 open streams per user — a 429 means
+max_events defaults to the number of symbols plus 50 (max 500). The opening
+snapshot for every symbol always comes through in full, even past max_events.
+
+Limits: at most 100 symbols per stream and 3 open streams per user — a 429 means
 the stream cap (wait for Retry-After or for another stream to close); a 503 means
 the server's stream capacity is full (wait for Retry-After). Either way get_quotes
-still works meanwhile.""")
+still works meanwhile. A result too large to return comes back as an error, never
+cut off: call again with fewer symbols.""")
 async def stream_quotes(
     ctx: Context,
     symbols: Annotated[
         list[str],
-        Field(description='1 to 25 tickers.',
-              min_length=1, max_length=25),
+        Field(description='1 to 100 tickers.',
+              min_length=1, max_length=_MAX_QUOTE_SYMBOLS),
     ],
     fields: Annotated[
         Optional[list[_QuoteField]],
         Field(description='Price fields to return. Omit for all.'),
     ] = None,
-    max_events: _MaxEvents = 50,
+    max_events: Annotated[
+        Optional[int],
+        Field(description='Stop after this many events (1-500). Omit for the number of symbols plus 50. '
+                          'Opening snapshots are never cut off.'),
+    ] = None,
     max_wait_seconds: _MaxWait = 30,
 ) -> QuoteStreamResult:
-    """Watch live prices for up to 25 US or UK stocks. Call again to keep watching. For a single price check, use get_quotes."""
+    """Watch live prices for up to 100 US or UK stocks. Call again to keep watching. For a single price check, use get_quotes."""
     syms = [s.strip() for s in symbols if s and s.strip()]
     if not syms:
-        raise ToolError("`symbols` is required — 1-25 tickers, e.g. [\"AAPL\", \"VOD.L\"].")
+        raise ToolError("`symbols` is required — 1-100 tickers, e.g. [\"AAPL\", \"VOD.L\"].")
     params: dict[str, Any] = {"symbols": ",".join(syms)}
     if fields:
         params["fields"] = ",".join(fields)
+    if max_events is None:
+        max_events = len(syms) + _QUOTE_EVENTS_HEADROOM
     return _ok(await _read_sse(
         ctx, "/quotes/stream", params,
         cursor=None, max_events=max_events, max_wait_seconds=max_wait_seconds,
-        quote_stream=True,
+        quote_stream=True, min_snapshots=len({s.upper() for s in syms}),
     ))
 
 

@@ -10,7 +10,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from core import _ok, _send, guide, mcp
+from core import MAX_RESPONSE_BYTES, _ok, _send, _too_large, guide, mcp
 from schemas.api_options import MarketCap, Sector
 from schemas.market_data import (
     AftermarketResult,
@@ -142,31 +142,38 @@ async def get_technical_snapshot(
 @mcp.tool(annotations=ToolAnnotations(title="Get Quotes", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
 @guide("""Returns {as_of, delay_status, quotes, errors}. A quote is {event, symbol, price,
 change, change_percent, volume, timestamp, delay_status}; fields not requested are
-left out.""")
+left out. Up to 100 symbols per call. A result too large to return comes back as
+an error, never cut off: call again with fewer symbols.""")
 async def get_quotes(
     ctx: Context,
     symbols: Annotated[
         list[str],
-        Field(description="Tickers to quote, e.g. [\"AAPL\", \"VOD.L\", \"^GSPC\"] (1-25).",
-              min_length=1, max_length=25),
+        Field(description="Tickers to quote, e.g. [\"AAPL\", \"VOD.L\", \"^GSPC\"] (1-100).",
+              min_length=1, max_length=100),
     ],
     fields: Annotated[
         Optional[list[QuoteField]],
         Field(description="Quote fields to return: price, change, change_percent, volume, timestamp. Omit for all."),
     ] = None,
 ) -> QuotesResult:
-    """Current price and daily change for up to 25 US or UK stocks."""
+    """Current price and daily change for up to 100 US or UK stocks."""
     body: dict[str, Any] = {"symbols": symbols}
     if fields:
         body["fields"] = fields
 
     resp = await _send(ctx, "POST", "/quotes", json=body)
+    if _too_large(resp):
+        raise ToolError(
+            f"The /quotes result for {len(symbols)} symbols is over {MAX_RESPONSE_BYTES // 1_000_000} MB — too "
+            "large to return, so nothing was returned rather than a cut-off list. Call get_quotes again with "
+            "fewer symbols (split the list into smaller batches)."
+        )
     if isinstance(resp, dict) and "HTTP 422" in str(resp.get("error", "")):
         detail = resp.get("detail")
         if detail not in (None, "") and not isinstance(detail, str):
             detail = json.dumps(detail, default=str)
         raise ToolError(
-            "/quotes rejected the arguments (HTTP 422): check symbols (1-25 tickers) and fields "
+            "/quotes rejected the arguments (HTTP 422): check symbols (1-100 tickers) and fields "
             "(price, change, change_percent, volume, timestamp)."
             + (f" Backend detail: {str(detail)[:1000]}" if detail not in (None, "") else "")
         )
