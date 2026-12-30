@@ -14,6 +14,7 @@ from schemas.utility import (
     ListOptionsResult,
     OnboardAccepted,
     PlanUsage,
+    PlanUsageResult,
     SubIndustriesResult,
     TaskStatusResult,
     UserTools
@@ -204,6 +205,35 @@ async def onboard_symbol(
 async def load_user_relevant_tools(ctx: Context) -> UserTools:
     """List the tools this user uses most."""
     return _ok(await _send(ctx, "GET", "/user-relevant-tools"))
+
+
+@mcp.tool(annotations=ToolAnnotations(title="Get Plan Usage", readOnlyHint=True, destructiveHint=False, openWorldHint=False))
+async def get_plan_usage(ctx: Context) -> PlanUsageResult:
+    """Show your plan and how many requests you have used and have left."""
+    # _send forwards the caller's inbound bearer token, which identifies the user.
+    # Every figure comes from the backend; plan limits are never hard-coded here.
+    data = _ok(await _send(ctx, "GET", "/get-user-plan"))
+    if not isinstance(data, dict):
+        raise ToolError("Couldn't read your plan just now: the backend sent an unexpected response. "
+                        "Please try again in a moment.")
+
+    plan = data.get("plan")
+    name = f"**{plan}** plan" if plan else "plan"
+    status = " (not active)" if data.get("is_active") is False else ""
+    if data.get("limit") is None:
+        # Unlimited plans are not metered: whatever `used` says, never report it as usage.
+        message = f"You're on the {name}{status}. It has no request limit, so requests are not counted."
+    else:
+        if data.get("used") is not None:
+            message = f"You're on the {name}{status}: {data['used']}/{data['limit']} requests used"
+        else:
+            message = f"You're on the {name}{status}: a limit of {data['limit']} requests"
+        if data.get("period"):
+            message += f" ({data['period']})"
+        message += "."
+        if data.get("remaining") is not None:
+            message += f" {data['remaining']} left."
+    return PlanUsageResult(**{**data, "message": message})
 
 
 # --- Billing / plan upgrades ----------------------------------------------

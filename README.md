@@ -212,7 +212,7 @@ tools/
   event_subscriptions.py stream_events, stream_quotes, register / stream / delete_event_subscription (SSE bounded reads)
   pdf_reports.py         get_latest_report, list_available_reports, generate_*, download_pdf_from_url, PDF templates
   data_exploration.py    company_financials, company_s1 / list_s1_sections, explore_data_*, signed drilldowns, trace_data_sources, document sections, saved queries
-  utility.py             get_task_status, list_options, list_sub_industries, onboard_symbol, billing
+  utility.py             get_task_status, list_options, list_sub_industries, onboard_symbol, plan usage, billing
   market_data.py         technical indicators + multi-symbol snapshot, intraday outliers, after-hours bars, earnings calendar + move prediction, market status
   institutional_ownership.py  13F position changes, ownership by manager type, portfolio allocation
   sector_performance.py       sector price returns (median / market-cap-weighted), sector share volume by market-cap bucket, sector TTM valuation quartiles, sector analyst rating actions, sector forward consensus growth

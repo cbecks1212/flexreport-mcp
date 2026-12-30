@@ -53,6 +53,22 @@ class PlanUsage(BaseModel):
     period: Optional[str] = None
 
 
+class PlanUsageResult(BaseModel):
+    """get_plan_usage: the backend's /get-user-plan fields, passed through as sent, plus a message."""
+
+    model_config = ConfigDict(extra="allow")
+
+    message: str = Field(description="Ready-to-show summary for the user. Says the plan is unlimited and not "
+                                     "counted when limit is null; never reports '0 used' for it.")
+    plan: Optional[str] = Field(None, description="The user's plan name, as the backend sends it.")
+    is_active: Optional[bool] = Field(None, description="Whether the plan is currently active.")
+    used: Optional[int] = Field(None, description="Requests used this period. Not counted when limit is null "
+                                                  "(unlimited); do not read it as usage then.")
+    limit: Optional[int] = Field(None, description="Request limit for the period; null means unlimited and not counted.")
+    remaining: Optional[int] = Field(None, description="Requests left this period; not meaningful when limit is null.")
+    period: Optional[str] = Field(None, description="The quota period, as the backend sends it.")
+
+
 class BillingLinkResult(BaseModel):
     message: str = Field(description="Ready-to-show markdown for the user, including the link when there is one.")
     url: Optional[str] = Field(None, description="The browser link; null when it could not be generated.")
